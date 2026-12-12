@@ -2042,7 +2042,8 @@ static void *pcache_warm(void *arg)
     }
     fprintf(stderr, "[VKR] pipeline warm-up: %u listed, %u already in the cache (%u of them slowly), %u built, %u failed, in %.1f s\n",
             n, hit, slow, built, failed, (vkr_now_ms() - t0) / 1000.0);
-    if (slow && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE)) {
+    if (slow && c->warm_cold && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE)) {
+        /* (only on a first start: run 94's second start had 2 slow ones and wrote all 53 MB again, 5.5 s) */
         /* Run 92: those went into the cache itself, not a chunk, and the save found nothing new: the cache
          * whole, now. */
         c->pcache_compact = 1;
