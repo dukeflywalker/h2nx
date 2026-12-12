@@ -1,0 +1,32 @@
+# Bring your own game: nothing from the disc or the title update, and nothing
+# made from them, belongs in this repository.
+*.iso
+*.xiso
+*.xbe
+*.xbx
+*.map
+*.bik
+*.bsdiff
+*.h2p
+*.nro
+*.nso
+*.elf
+*.zip
+*.7z
+*.keys
+halo2-native-tu15/game/
+halo2-native-tu15/src/recomp/
+halo2-native-tu15/analysis/*
+!halo2-native-tu15/analysis/apply-gen-patches.py
+!halo2-native-tu15/analysis/seed-functions.json
+SaveData*/
+
+# what is built
+build/
+build-*/
+out/
+.venv/
+__pycache__/
+*.pyc
+*.log
+.public-files

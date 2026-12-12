@@ -1,0 +1,42 @@
+# Playing h2nx
+
+## Start the game
+
+1. **Hold R while opening any game** on your Switch until the Homebrew Menu opens. Don't open it from the Album, which doesn't give the game enough memory.
+2. Start **h2nx**.
+
+The first time you see new things, it can stutter while the graphics are prepared. Your Switch remembers them after that.
+
+## Controls
+
+| Xbox | Switch |
+| --- | --- |
+| Left and right trigger | ZL and ZR |
+| Black | L |
+| White | R |
+| Start | + |
+| Back | − |
+
+**Press both sticks in** to turn the tube TV look on or off.
+
+For split screen, connect a second controller.
+
+## Settings
+
+To change these, make a text file called `h2nx env.txt` in `/switch/h2nx` on your SD card. Put one setting on each line.
+
+| Setting | What it does |
+| --- | --- |
+| `RECOMP_VIDEO_WIDESCREEN=0` | 4:3 picture, like an old TV |
+| `H2NX_DOCK_RES=720` | Always 720p docked. Any number from 480 to 1080 works |
+| `H2NX_TUBE=0` | Turns the tube TV look off for good |
+
+## Your saves
+
+They're in `/switch/h2nx/SaveData` on your SD card. Back up that folder to keep them safe.
+
+## If something goes wrong
+
+- **It closes right away.** Start it by holding R on a game, not from the Album. Then check that `/switch/h2nx/game` has the game's files.
+- **It's slow docked.** Try `H2NX_DOCK_RES=720`.
+- **Anything else.** [Open an issue](../../../issues/new/choose) and attach `h2nx.log` from `/switch/h2nx`. If you've started the game again since the problem, attach `h2nx.prev.log` instead.

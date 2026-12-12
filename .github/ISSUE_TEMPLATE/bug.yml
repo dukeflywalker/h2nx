@@ -1,0 +1,44 @@
+name: Something's wrong
+description: A crash, a glitch, slow spots, or a build that fails
+body:
+  - type: markdown
+    attributes:
+      value: Please don't attach game files or a `.nro`. Logs, photos and videos are great.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      placeholder: In Outskirts, after the first cutscene...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options:
+        - Playing handheld
+        - Playing docked
+        - Both
+        - Building it
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Which Switch?
+      options:
+        - Original (2017)
+        - Original, longer battery (2019)
+        - OLED
+        - Lite
+        - Not sure
+  - type: input
+    id: clocks
+    attributes:
+      label: Is it overclocked?
+      placeholder: "No, or the speeds you set"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Drag in `h2nx.log` from `/switch/h2nx` on your SD card (`h2nx.prev.log` if you've started the game again since). For a build that fails, paste the last lines instead.

@@ -1,0 +1,6 @@
+[
+ {"start": "0x0023E5A2", "observed": true,
+  "note": "On-screen keyboard, the text field's draw: reached only through its vtable (0x00465E48), so the analysis missed it and the name box stayed empty. Indirect-call target observed at runtime."},
+ {"start": "0x00331F68", "observed": true,
+  "note": "C library, fmod's answer for a zero first argument: reached only through the jump table at 0x0048C8EC. Indirect-call target observed at runtime."}
+]
