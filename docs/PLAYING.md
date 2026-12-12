@@ -17,8 +17,6 @@
 | Start | + |
 | Back | − |
 
-**Press both sticks in** to turn the tube TV look on or off.
-
 For split screen, connect a second controller.
 
 ## Settings
@@ -29,7 +27,7 @@ To change these, make a text file called `h2nx env.txt` in `/switch/h2nx` on you
 | --- | --- |
 | `RECOMP_VIDEO_WIDESCREEN=0` | 4:3 picture, like an old TV |
 | `H2NX_DOCK_RES=720` | Always 720p docked. Any number from 480 to 1080 works |
-| `H2NX_TUBE=0` | Turns the tube TV look off for good |
+| `H2NX_TUBE=1` | Turns on the experimental [tube TV look](TUBE-TV.md). Press both sticks in to switch it off and on |
 
 ## Your saves
 

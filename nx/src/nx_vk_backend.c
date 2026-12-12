@@ -2097,7 +2097,8 @@ static int be_readback(uint32_t color_va)
  *   nothing that blurs. Where the GPU cannot draw that much in a frame's
  *   time, at 900 or 720 lines until it can again.
  * L3 and R3 pressed together turn the tube off and on.
- * H2NX_TUBE=0: no tube, and the window 854x480 as until run 65.
+ * The tube is off unless H2NX_TUBE=1 (experimental); without it handheld's
+ *   window is 854x480, and L3 + R3 do nothing.
  * H2NX_DOCK_RES=<lines>: docked, always so many (480: as run 66). */
 #include <switch.h>
 static volatile int s_tube_off;             /* L3 + R3 */
@@ -2174,7 +2175,7 @@ static void display_follow(void)
     int docked;
     if (env < 0) {
         const char *e = getenv("H2NX_TUBE"), *r = getenv("H2NX_DOCK_RES");
-        env = !(e && *e == '0');
+        env = e && *e == '1';               /* off unless asked for: experimental */
         fixed = r ? atoi(r) : 0;
         if (fixed < 480 || fixed > 1080)
             fixed = 0;

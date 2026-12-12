@@ -15,7 +15,6 @@
 - **30 fps**, like the original, almost all the time in those levels.
 - **Real 16:9 widescreen**, without a stretched HUD.
 - **Up to 1080p docked.** It drops to 900p or 720p when a scene is too busy. *(New, and still being tested.)*
-- **A tube TV look**, because that's what Halo 2 was made for. [How it works](docs/TUBE-TV.md).
 - **Split-screen multiplayer** with a second controller.
 - **The original sound effects**, like reverb and radio voices.
 - **Saves and checkpoints.**

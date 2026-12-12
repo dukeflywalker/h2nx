@@ -1,4 +1,6 @@
-# The tube TV look
+# The tube TV look (experimental)
+
+**This is off by default.** It's accurate, but it also makes the picture duller, so it's shelved until it looks better than the plain picture. To try it, add `H2NX_TUBE=1` to your [settings file](PLAYING.md#settings).
 
 ![Metropolis with the tube TV look](images/tube-tv.jpg)
 
