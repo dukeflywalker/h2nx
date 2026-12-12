@@ -142,6 +142,8 @@ add_executable(h2nx
     # Upstream's game files that are portable as they are.
     ${H2_DIR}/src/recomp_manual.c
     ${H2_DIR}/src/h2_switch_cases.c
+    # smooth motion between the game's 30 Hz updates, for 60 fps (docked)
+    ${H2_DIR}/src/h2_interp.c
     ${H2_GEN_SOURCES}
 )
 target_include_directories(h2nx PRIVATE
@@ -152,6 +154,8 @@ target_include_directories(h2nx PRIVATE
     ${XBOXRECOMP_DIR}/include
     ${XBOXRECOMP_DIR}/src
 )
+set_source_files_properties(${H2_DIR}/src/h2_interp.c PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src/winshim")
 if(NINTENDO_SWITCH)
     # libnx and its newlib: no libdl. nx_switch.c: the console's host layer.
     target_sources(h2nx PRIVATE src/nx_switch.c)

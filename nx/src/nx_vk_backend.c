@@ -247,8 +247,12 @@ static int pick_target(const Nv2aSurface *s, const Nv2aRenderState *rs)
     uint32_t w = s->clip_x + s->width, h = s->clip_y + s->height;
     float zmax = zmax_of(rs);
 
-    if (rs)
+    if (rs) {
+        if (rs->zeta_va && !is_zeta(rs->zeta_va) && getenv("H2VK_ZETA_LOG"))
+            fprintf(stderr, "[H2VK] depth buffer %08X with colour %08X %ux%u mask %08X, flip %u\n",
+                    rs->zeta_va, s->color_va, w, h, rs->color_mask, s_flips);
         note_zeta(rs->zeta_va);
+    }
     surf_stat(s, rs, w, h, s->bytes_per_pixel == 4 && is_front(s->color_va) && w >= 320 && h >= 240
                            && w * 4 <= s->pitch + 3);
 
@@ -1199,6 +1203,19 @@ static int xstate(VkrDrawState *st, const Nv2aSurface *s, const Nv2aXBatch *b)
                 if (s_depth_as_colour++ == 0)
                     fprintf(stderr, "[H2VK] batch reads depth buffer %08X as colour: skipped (not implemented yet)\n",
                             b->tex[k].offset);
+                {   /* each depth buffer sampled, once: which, its format and size, and into what */
+                    static uint32_t seen[16];
+                    static int nseen;
+                    int q;
+                    for (q = 0; q < nseen && seen[q] != b->tex[k].offset; q++)
+                        ;
+                    if (q == nseen && nseen < 16) {
+                        seen[nseen++] = b->tex[k].offset;
+                        fprintf(stderr, "[H2VK] depth %08X sampled on stage %d (mode %u) fmt %02X %ux%u filter %08X, drawn into %08X %ux%u, flip %u\n",
+                                b->tex[k].offset, k, (prog >> (k * 5)) & 0x1Fu, b->tex[k].color, b->tex[k].width,
+                                b->tex[k].height, b->tex[k].filter, s->color_va, s->width, s->height, s_flips);
+                    }
+                }
                 s_xstate_why = 1;
                 return 0;
             }
@@ -1349,6 +1366,23 @@ static int xstate(VkrDrawState *st, const Nv2aSurface *s, const Nv2aXBatch *b)
         uint32_t mode = (u->stage_program >> (k * 5)) & 0x1F;
         if (b->tex_valid[k] && mode && mode != 4)
             bind_stage(st, k, &b->tex[k], b->tex_normalized[k], b->tex_cube[k]);
+    }
+    /* A combiner that picks by a threshold (the mux on spare0's alpha) reads a mask, not a picture: Halo 2's
+     * ammunition rounds are one 98x20 texture whose values say which round a texel belongs to, drawn 1:1.
+     * Above the game's own resolution the filter made values between a round's and its neighbour's, and the
+     * spent rounds came out as broken outlines (seen in play at 1080 lines, 2026-12-12). Such a draw's textures
+     * addressed in texels are read unfiltered, as at 640x480. H2VK_MUX_POINT=0: filtered (test). */
+    if (b->rc) {
+        static int on = -1;
+        int j, n = (int)(b->rc->control & 0xF), mux = 0;
+        if (on < 0)
+            on = !(getenv("H2VK_MUX_POINT") && getenv("H2VK_MUX_POINT")[0] == '0');
+        for (j = 0; j < n && j < 8; j++)
+            mux |= ((b->rc->color_ocw[j] | b->rc->alpha_ocw[j]) & 0x4000u) != 0;
+        if (on && mux)
+            for (k = 0; k < 4; k++)
+                if (b->tex_valid[k] && !b->tex_normalized[k] && !b->tex_cube[k])
+                    st->linear[k] = 0;
     }
     return 1;
 }
@@ -2097,9 +2131,14 @@ static int be_readback(uint32_t color_va)
  *   nothing that blurs. Where the GPU cannot draw that much in a frame's
  *   time, at 900 or 720 lines until it can again.
  * L3 and R3 pressed together turn the tube off and on.
- * The tube is off unless H2NX_TUBE=1 (experimental); without it handheld's
- *   window is 854x480, and L3 + R3 do nothing.
- * H2NX_DOCK_RES=<lines>: docked, always so many (480: as run 66). */
+ * The tube is off unless H2NX_TUBE=1 (shelved 2026-12-12 until it looks
+ *   better than the plain picture); without it handheld's window is 854x480
+ *   as until run 65, and L3 + R3 do nothing.
+ * H2NX_DOCK_RES=<lines>: docked, always so many (480: as run 66).
+ * H2NX_DOCK_60=1: docked, 60 frames a second -- the game's frame target one
+ *   vblank and upstream's smooth motion between its 30 Hz updates
+ *   (src/h2_interp.c) -- with half the GPU time a frame, so the resolution
+ *   steps go further down. Handheld stays the game's own 30. */
 #include <switch.h>
 static volatile int s_tube_off;             /* L3 + R3 */
 
@@ -2114,10 +2153,14 @@ void h2nx_pad_seen(unsigned port, uint16_t buttons)     /* xinput_device.c, at e
     was[port] = both;
 }
 
-#define GPU_FULL 30.0                       /* ms of the GPU a frame: lower the resolution */
-#define GPU_ROOM 25.0                       /* it would take so many at the next one up: raise it */
+static double s_gpu_full = 30.0;            /* ms of the GPU a frame: lower the resolution */
+static double s_gpu_room = 25.0;            /* it would take so many at the next one up: raise it */
+static int s_dock_60;                       /* docked now, at 60 frames a second */
+extern int g_halo2_single_vblank;           /* nx_main.c: the game's frame target */
+void h2_interp_set_enabled(int on);         /* src/h2_interp.c */
 
 static int s_dock_h;                        /* the dock's lines; 0: handheld */
+static int s_hh_slow;                       /* handheld: the menus at 720 lines took too long, back to 480 */
 
 static void dock_res(int win_w, int win_h, int lines)
 {
@@ -2129,21 +2172,33 @@ static void dock_res(int win_w, int win_h, int lines)
 /* The resolution the GPU can draw in a frame's time, looked at once a second. */
 static void dock_follow(int win_w, int win_h, int *lines)
 {
-    static const int steps[] = { 1080, 900, 720 };
-    static uint32_t since, room, said;
+    static const int steps[] = { 1080, 900, 720, 600, 480 };
+    static uint32_t since, room, said, over;
+    const int nsteps = s_dock_60 ? 5 : 3;   /* under 720 lines only for 60 frames a second */
     double worst, ms;
     unsigned n;
     int k;
-    if (++since < 30)
+    if (++since < (s_dock_60 ? 60u : 30u))
         return;
     since = 0;
     ms = vkr_gpu_ms(s_vk, &worst, &n);
     if (++said % 5 == 0)
         fprintf(stderr, "[RES] the GPU: %.1f ms a frame (worst %.1f) at %d lines\n", ms, worst, *lines);
-    if (!s_dock_h || ms <= 0.0)
+    if (!s_dock_h) {                        /* handheld: only the menus' 720 lines are watched */
+        over = *lines > 480 && ms > 30.0 ? over + 1 : 0;
+        if (over >= 3) {
+            over = 0;
+            s_hh_slow = 1;
+            fprintf(stderr, "[RES] %.1f ms of the GPU a frame in the menus: back to 480 lines\n", ms);
+        }
         return;
-    if (ms > GPU_FULL) {
-        for (k = 0; k < 3; k++)
+    }
+    if (ms <= 0.0)
+        return;
+    over = ms > s_gpu_full ? over + 1 : 0;
+    if (over >= 3) {                        /* three checks in a row: a load or one heavy second is not a reason */
+        over = 0;
+        for (k = 0; k < nsteps; k++)
             if (steps[k] < *lines) {
                 *lines = steps[k];
                 fprintf(stderr, "[RES] %.1f ms of the GPU a frame: down\n", ms);
@@ -2154,10 +2209,10 @@ static void dock_follow(int win_w, int win_h, int *lines)
         room = 0;
         return;
     }
-    for (k = 2; k >= 0; k--)
+    for (k = 4; k >= 0; k--)
         if (steps[k] > *lines && steps[k] <= s_dock_h) {
             double more = ms * (double)(steps[k] * steps[k]) / (double)(*lines * *lines);
-            room = more < GPU_ROOM ? room + 1 : 0;
+            room = more < s_gpu_room ? room + 1 : 0;
             if (room >= 8) {
                 *lines = steps[k];
                 fprintf(stderr, "[RES] %.1f ms of the GPU a frame: up\n", ms);
@@ -2171,11 +2226,13 @@ static void dock_follow(int win_w, int win_h, int *lines)
 
 static void display_follow(void)
 {
-    static int env = -1, fixed, last = -1, off = -1, lines = 480, win_w, win_h;
-    int docked;
+    static int env = -1, fixed, last = -1, off = -1, lines = 480, win_w, win_h, want60, ui_res;
+    uint32_t opts, mode = 0, net = 0;
+    int docked, ui, key;
     if (env < 0) {
-        const char *e = getenv("H2NX_TUBE"), *r = getenv("H2NX_DOCK_RES");
-        env = e && *e == '1';               /* off unless asked for: experimental */
+        const char *e = getenv("H2NX_TUBE"), *r = getenv("H2NX_DOCK_RES"), *f = getenv("H2NX_DOCK_60");
+        env = e && *e == '1';               /* off unless asked for (2026-12-12: "more dull", shelved) */
+        want60 = !(f && *f == '0');         /* docked campaign at 60 unless H2NX_DOCK_60=0 */
         fixed = r ? atoi(r) : 0;
         if (fixed < 480 || fixed > 1080)
             fixed = 0;
@@ -2183,29 +2240,64 @@ static void display_follow(void)
     if (!vkr_presenting(s_vk))
         return;
     docked = appletGetOperationMode() == AppletOperationMode_Console;
-    if (docked != last) {
+    /* The game's options (*(0x4F3218) + 8, h2_coop.c): +0 the mode (1 campaign, 2 multiplayer; 3 in the menus and
+     * through the loading screen before a game, desktop 2026-12-12), +4 the network mode (1 local). */
+    memcpy(&opts, GUEST_PTR(0x4F3218u), 4);
+    if (opts >= 0x10000u && opts < 0x84000000u - 0x20u) {
+        memcpy(&mode, GUEST_PTR(opts + 8), 4);
+        memcpy(&net, GUEST_PTR(opts + 12), 1);
+    }
+    /* Menus and loading screens at the screen's own lines: 720 handheld, where a game stays
+     * at the original's 480, and straight back to the dock's lines when a game that had stepped down ends.
+     * H2NX_UI_RES=0: as before. */
+    if (!ui_res)
+        ui_res = getenv("H2NX_UI_RES") && getenv("H2NX_UI_RES")[0] == '0' ? -1 : 1;
+    ui = ui_res > 0 && mode != 1 && mode != 2;
+    if (!ui)
+        s_hh_slow = 0;
+    key = docked | (ui && !s_hh_slow) << 1;
+    if (key != last) {
         s32 w = 1280, h = 720;
-        last = docked;
+        int hh720 = !docked && (key & 2) && !env;
+        last = key;
         if (docked) {
             if (R_FAILED(appletGetDefaultDisplayResolution(&w, &h)) || w < 1280 || h < 720 || w > 1920 || h > 1080) {
                 w = 1920;
                 h = 1080;
             }
-        } else if (!env) {
+        } else if (!env && !hh720) {
             w = 854;
             h = 480;
         }
         win_w = (int)w;
         win_h = (int)h;
         s_dock_h = docked && !fixed ? win_h : 0;
-        lines = docked ? (fixed ? fixed : win_h) : 480;
-        fprintf(stderr, "[RES] %s\n", docked ? "docked" : "handheld");
+        lines = docked ? (fixed ? fixed : win_h) : hh720 ? 720 : 480;
+        fprintf(stderr, "[RES] %s, %s\n", docked ? "docked" : "handheld", ui ? "menus or loading" : "in a game");
         if (lines == 480)
             vkr_set_display_xy(s_vk, (uint32_t)win_w, (uint32_t)win_h, 1.0f, 1.0f);
         else
             dock_res(win_w, win_h, lines);
         vkr_gpu_ms(s_vk, NULL, NULL);
         off = -1;
+    }
+    {   /* 60 frames a second: docked, and only in a campaign game on this console alone. The game's options
+         * (*(0x4F3218) + 8, h2_coop.c): +0 the mode (1 campaign, 2 multiplayer; the menus are neither), +4 the
+         * network mode (1 local). Multiplayer, System Link and Live stay at the game's own 30, as do the menus.
+         * The game's loop reads the target each frame; the blend switches at a frame's start. */
+        int solo = mode == 1 && net == 1;
+        int on = want60 && docked && solo;
+        if (on != s_dock_60) {
+            s_dock_60 = on;
+            g_halo2_single_vblank = on;
+            h2_interp_set_enabled(on);
+            /* Runs 71 and 73: at 1080 lines with 11.4 ms measured the frames came at 45 a second and the
+             * game thread spun in the title's wait for push-buffer room (sub_00404A50); at 900 lines
+             * with 8.9 ms they came at 60. The measure leaves out part of a frame's GPU time. */
+            s_gpu_full = on ? 10.5 : 30.0;
+            s_gpu_room = on ? 8.0 : 25.0;
+            fprintf(stderr, "[RES] %s\n", on ? "60 frames a second (docked campaign)" : "30 frames a second");
+        }
     }
     if (s_tube_off != off) {
         off = s_tube_off;

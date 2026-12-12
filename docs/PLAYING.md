@@ -26,6 +26,7 @@ To change these, make a text file called `h2nx env.txt` in `/switch/h2nx` on you
 | Setting | What it does |
 | --- | --- |
 | `RECOMP_VIDEO_WIDESCREEN=0` | 4:3 picture, like an old TV |
+| `H2NX_DOCK_60=0` | Docked campaign at 30 fps, as on the Xbox, instead of the experimental 60. The picture stays at a higher resolution |
 | `H2NX_DOCK_RES=720` | Always 720p docked. Any number from 480 to 1080 works |
 | `H2NX_TUBE=1` | Turns on the experimental [tube TV look](TUBE-TV.md). Press both sticks in to switch it off and on |
 
@@ -36,5 +37,5 @@ They're in `/switch/h2nx/SaveData` on your SD card. Back up that folder to keep 
 ## If something goes wrong
 
 - **It closes right away.** Start it by holding R on a game, not from the Album. Then check that `/switch/h2nx/game` has the game's files.
-- **It's slow docked.** Try `H2NX_DOCK_RES=720`.
+- **It's slow docked, or movement looks odd.** Docked campaign runs at an experimental 60 fps. Put `H2NX_DOCK_60=0` in the settings file to go back to 30. If it's still slow, try `H2NX_DOCK_RES=720`.
 - **Anything else.** [Open an issue](../../../issues/new/choose) and attach `h2nx.log` from `/switch/h2nx`. If you've started the game again since the problem, attach `h2nx.prev.log` instead.

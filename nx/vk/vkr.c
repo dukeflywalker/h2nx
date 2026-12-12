@@ -3,6 +3,7 @@
 
 #include "vkr_thread.h"
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -7031,6 +7032,7 @@ void vkr_frame_release(VkrContext *c, int slot)
     pthread_mutex_unlock(&c->lock);
 }
 
+const uint8_t *vkr_frame_pixels_full(VkrContext *c, int slot, uint32_t *w, uint32_t *h);
 int vkr_read_back(VkrContext *c, uint8_t *out)
 {
     int slot = vkr_flip_submit(c);
@@ -7051,6 +7053,29 @@ int vkr_read_back(VkrContext *c, uint8_t *out)
         }
     }
     c->tube.shot = NULL;
+    {   /* H2NX_FULL_SHOT=<n> (test, with RECOMP_RES and H2NX_SNAP_DIR): every n-th frame at the resolution
+         * it was drawn at, H2NX_SNAP_DIR/full-<n>.ppm */
+        static int every = -1;
+        static uint32_t count;
+        if (every < 0)
+            every = getenv("H2NX_FULL_SHOT") && getenv("H2NX_SNAP_DIR") ? atoi(getenv("H2NX_FULL_SHOT")) : 0;
+        /* H2NX_FULL_SHOT_FLAG=<file>: only while that file exists */
+        if (every > 0 && px && (!getenv("H2NX_FULL_SHOT_FLAG") || !access(getenv("H2NX_FULL_SHOT_FLAG"), 0)) && ++count % (uint32_t)every == 0) {
+            uint32_t fw = 0, fh = 0, q;
+            const uint8_t *full = vkr_frame_pixels_full(c, slot, &fw, &fh);
+            char name[1024];
+            FILE *f;
+            snprintf(name, sizeof name, "%s/full-%06u.ppm", getenv("H2NX_SNAP_DIR"), count);
+            if (full && (f = fopen(name, "wb")) != NULL) {
+                fprintf(f, "P6\n%u %u\n255\n", fw, fh);
+                for (q = 0; q < fw * fh; q++) {
+                    uint8_t rgb[3] = { full[4 * q + 2], full[4 * q + 1], full[4 * q] };
+                    fwrite(rgb, 1, 3, f);
+                }
+                fclose(f);
+            }
+        }
+    }
     if (slot >= 0)
         vkr_frame_release(c, slot);
     return px != NULL;

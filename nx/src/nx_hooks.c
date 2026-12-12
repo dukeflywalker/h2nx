@@ -116,15 +116,11 @@ void h2_cloth_reset_capped(uint32_t index)
         fprintf(stderr, "[CLOTH] cloth %08X still stretched after resets, stopped retrying\n", index);
 }
 
-/* ── smooth motion and view settings (src/h2_interp.c), at the defaults ── */
-void h2_interp_render_begin(void) {}
-void h2_interp_render_end(void) {}
-void h2_interp_world_updated(void) {}
-void h2_interp_view_render(uint32_t camera, uint32_t camera2) { (void)camera; (void)camera2; }
-void h2_interp_first_person(uint32_t sets, uint32_t count) { (void)sets; (void)count; }
-void h2_interp_view_objects(int after) { (void)after; }
-void h2_interp_camera_copied(void) {}
-void h2_view_camera_finish(uint32_t camera) { (void)camera; }
+/* ── smooth motion (src/h2_interp.c is built in): what it asks of the PC program ── */
+void halo2_cutscene_view(float amount) { (void)amount; }
+void halo2_gpu_set_blur_near(float units) { (void)units; }
+int g_h2_in_live;
+void h2_diag_frame(void) {}
 
 /* ── diagnostics, mouse, account ───────────────────────────── */
 void h2_diag_screen(uint32_t id, uint32_t arg2) { (void)id; (void)arg2; }

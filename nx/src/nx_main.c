@@ -143,6 +143,7 @@ static int h2_gpu_software_method_exec(uint32_t value)
  * 0x4922D0 until the frame's target. The callback signals, and the frame waits
  * here instead of spinning a core. The 2 ms timeout covers a missed signal. */
 int g_halo2_single_vblank;          /* 0: the game's own 30 fps */
+void h2_interp_set_enabled(int on); /* src/h2_interp.c */
 int g_halo2_unlock_levels;          /* RECOMP_HALO2_UNLOCK_LEVELS=1 (tests) */
 
 static pthread_mutex_t s_vbl_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -448,6 +449,11 @@ int main(int argc, char **argv)
     printf("=== h2nx: Halo 2 (TU 1.5), static recompilation ===\n");
 
     g_halo2_single_vblank = single_vblank && strcmp(single_vblank, "1") == 0;
+    /* Smooth motion between the game's 30 Hz updates (src/h2_interp.c) goes
+     * with the 60 fps frame target and only with it: at 30 fps every frame is
+     * an update, and the blend would only show each a frame late.
+     * RECOMP_HALO2_INTERP=0/1 overrides (tests). */
+    h2_interp_set_enabled(g_halo2_single_vblank);
     unlock_levels_setup();
 
     /* upstream main.c's toolkit settings, unchanged */

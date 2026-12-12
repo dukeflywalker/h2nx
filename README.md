@@ -13,8 +13,9 @@
 
 - **The campaign.** Armory, Cairo Station, Outskirts, Metropolis and part of The Arbiter have been played on a real Switch.
 - **30 fps**, like the original, almost all the time in those levels.
+- **60 fps docked in the campaign.** *(Experimental.)* The game still runs its world at 30 updates a second, and the port draws a smoothed frame in between. It holds close to 60 in most scenes and dips in busy fights, and the resolution drops further to keep up. Handheld, menus and multiplayer stay at 30. [How to turn it off](docs/PLAYING.md#settings).
 - **Real 16:9 widescreen**, without a stretched HUD.
-- **Up to 1080p docked.** It drops to 900p or 720p when a scene is too busy. *(New, and still being tested.)*
+- **Up to 1080p docked.** It drops to 900p or 720p when a scene is too busy, and lower at 60 fps. *(New, and still being tested.)*
 - **Split-screen multiplayer** with a second controller.
 - **The original sound effects**, like reverb and radio voices.
 - **Saves and checkpoints.**

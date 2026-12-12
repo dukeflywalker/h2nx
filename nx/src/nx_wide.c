@@ -280,6 +280,14 @@ static int s_hud_menu, s_hud_moved, s_playing, s_pieces;
 
 static void hud_reset(void) { s_hud_menu = s_hud_moved = s_pieces = 0; }
 
+/* The game stopped: the pause menu in a campaign level. It draws no HUD and nothing 60% wide after its
+ * background, so by the rules above its list went to the left edge and the objectives and the button hints to
+ * the right one (seen on the console, 2026-12-12; desktop at 16:9, Outskirts). The tick counter holding for 6 flips
+ * (at 60 frames a second it holds for 2) keeps every piece in the middle. A multiplayer game goes on behind
+ * its menu: not covered. */
+static uint32_t s_tick, s_tick_flip;
+static int game_stopped(void) { return s_flip - s_tick_flip >= 6; }
+
 static int hud_side(const Extent *e, float cl, float cw)
 {
     float mid = (e->lo + e->hi) * 0.5f - cl;
@@ -289,7 +297,7 @@ static int hud_side(const Extent *e, float cl, float cw)
         s_playing = in_play();
         hud_reset();
     }
-    if (!s_hud || !s_playing)
+    if (!s_hud || !s_playing || game_stopped())
         return SIDE_MID;
     if (e->hi - e->lo > cw * 0.6f) {
         if (s_hud_moved)
@@ -439,7 +447,12 @@ const float (*h2nx_wide_water(const Nv2aXVsBatch *b))[4]
 
 void h2nx_wide_flip(void)
 {
+    uint32_t tick = rd32(0x4F2C5Cu);        /* the game's tick counter (h2_interp.c GAME_TICK_COUNTER) */
     s_flip++;
+    if (tick != s_tick) {
+        s_tick = tick;
+        s_tick_flip = s_flip;
+    }
     if (h2nx_wide())    /* the game's own widescreen leaves its menus' 3D view at 4:3 */
         g_h2_wide_fov = game_state() == 3 ? 1.0f / SQUEEZE : 1.0f;
 }
