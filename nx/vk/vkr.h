@@ -203,6 +203,7 @@ void vkr_set_present_fill(VkrContext *c, int on);
  * whether frames go to the screen through a swapchain (vkr_set_display does nothing before); a test's picture of it. */
 void vkr_set_tube(VkrContext *c, int on);
 int  vkr_presenting(const VkrContext *c);
+int  vkr_warm_progress(VkrContext *c, uint32_t *done, uint32_t *total);   /* h2nx: see vkr.c */
 void vkr_tube_shot(VkrContext *c, const char *path, uint32_t W, uint32_t H);
 double vkr_gpu_ms(VkrContext *c, double *worst, unsigned *frames);
 /* Target shape, width / height (> 4:3 = widescreen); applies at the next

@@ -127,3 +127,20 @@ void h2_diag_screen(uint32_t id, uint32_t arg2) { (void)id; (void)arg2; }
 void h2_mouse_live_menu(int live) { (void)live; }
 void sub_0018A300_enter(void) {}
 void (*h2_account_kernel_override(uint32_t xbox_va))(void) { (void)xbox_va; return NULL; }
+
+/* h2nx: the D3D library's wait for push-buffer room (sub_00404A50, patch 16 of apply-gen-patches.py) looks at
+ * the read pointer in a tight loop. Every 64th look in a row the thread sleeps 50 microseconds, so the threads
+ * that move the pointer (the executor, the renderer) can have its core. H2NX_PB_WAIT=0: the loop as lifted. */
+#include <stdlib.h>
+#include <time.h>
+void h2_pb_room_wait(void)
+{
+    static int on = -1;
+    static unsigned looks;
+    if (on < 0)
+        on = !(getenv("H2NX_PB_WAIT") && getenv("H2NX_PB_WAIT")[0] == '0');
+    if (on && (++looks & 63u) == 0) {
+        struct timespec t = { 0, 50000 };
+        nanosleep(&t, NULL);
+    }
+}

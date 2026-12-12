@@ -1940,6 +1940,7 @@ static int be_draw_vsh(const Nv2aSurface *s, const Nv2aXVsBatch *b)
  * up -- and hands the slot back. After SSX3NX's vkr_backend.c flip thread:
  * the game and the executor never wait on the GPU here. */
 #include <pthread.h>
+#include <time.h>
 typedef struct { int slot; uint32_t va, pitch, w, h; } FlipJob;
 static FlipJob s_jobs[4];
 static int s_job_head, s_job_n;
@@ -1974,6 +1975,76 @@ static void *flip_thread(void *unused)
     return NULL;
 }
 
+/* H2NX_LAT=1 (test): how long a press takes to reach the screen, and what holds a menu frame up.
+ *   [LAT]    at each new button press: the game thread's frame count, the flips the executor has queued and
+ *            the frames handed to the display, with the mean and longest time from a flip being queued to its
+ *            frame being handed over (since the last line) and the same from one hand-over to the next
+ *   [HITCH]  a frame handed over more than 40 ms after the one before, outside a game (the menus draw at 60),
+ *            or more than 80 ms in one: textures made and megabytes of texture hashed in between */
+extern volatile uint32_t g_h2nx_game_frames;    /* nx_main.c */
+static int lat_on(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("H2NX_LAT") != NULL;
+    return on;
+}
+static double lat_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+static double s_lat_queued_at[64], s_lat_sum, s_lat_max, s_lat_gap_sum, s_lat_gap_max;
+static volatile uint32_t s_lat_queued, s_lat_shown, s_lat_n;
+void h2nx_lat_queued(void)                      /* nx_render_thread.c rt_flip: the executor */
+{
+    if (lat_on())
+        s_lat_queued_at[++s_lat_queued & 63] = lat_now();
+}
+static void lat_shown(void)                     /* the renderer, at the hand-over */
+{
+    static double last;
+    static uint32_t last_gen, said;
+    static uint64_t last_bytes;
+    double now, d, gap;
+    uint32_t opts, mode = 0;
+    if (!lat_on())
+        return;
+    now = lat_now();
+    d = now - s_lat_queued_at[++s_lat_shown & 63];
+    gap = last > 0 ? now - last : 0;
+    last = now;
+    s_lat_sum += d; s_lat_gap_sum += gap; s_lat_n++;
+    if (d > s_lat_max) s_lat_max = d;
+    if (gap > s_lat_gap_max) s_lat_gap_max = gap;
+    memcpy(&opts, GUEST_PTR(0x4F3218u), 4);
+    if (opts >= 0x10000u && opts < 0x84000000u - 0x20u)
+        memcpy(&mode, GUEST_PTR(opts + 8), 4);
+    if (gap > ((mode == 1 || mode == 2) ? 80.0 : 40.0) && said < 400) {
+        said++;
+        fprintf(stderr, "[HITCH] %.0f ms before frame %u (state %u): %u textures made, %.1f MB hashed; queued to shown %.0f ms\n",
+                gap, s_lat_shown, mode, vkr_tex_gen(s_vk) - last_gen, (double)(s_hashed_bytes - last_bytes) / 1048576.0, d);
+    }
+    last_gen = vkr_tex_gen(s_vk);
+    last_bytes = s_hashed_bytes;
+}
+static void lat_press(unsigned port, uint16_t buttons)      /* the game thread, at a pad read */
+{
+    static uint16_t was[4];
+    static uint32_t said;
+    uint16_t down = (uint16_t)(buttons & ~was[port]);
+    was[port] = buttons;
+    if (!lat_on() || !down || said >= 600)
+        return;
+    said++;
+    fprintf(stderr, "[LAT] press %04X: game frame %u, queued %u, shown %u | queued to shown %.1f ms (longest %.1f), shown every %.1f ms (longest %.1f) over %u frames\n",
+            down, g_h2nx_game_frames, s_lat_queued, s_lat_shown, s_lat_n ? s_lat_sum / s_lat_n : 0.0, s_lat_max,
+            s_lat_n ? s_lat_gap_sum / s_lat_n : 0.0, s_lat_gap_max, s_lat_n);
+    s_lat_sum = s_lat_max = s_lat_gap_sum = s_lat_gap_max = 0;
+    s_lat_n = 0;
+}
+
 static int flip_async(uint32_t color_va)
 {
     static int started;
@@ -1986,6 +2057,7 @@ static int flip_async(uint32_t color_va)
         started = 1;
     }
     j.slot = vkr_flip_submit(s_vk);
+    lat_shown();
     if (j.slot < 0)
         return 0;
     j.va = color_va; j.pitch = s_pitch; j.w = s_w; j.h = s_h;
@@ -1999,6 +2071,194 @@ static int flip_async(uint32_t color_va)
 #endif
 
 /* The finished frame into guest memory, for the window and the game. */
+/* ── The first start's screen ──────────────────────────────────────
+ * With no pipeline cache from an earlier run the list shipped with the build is compiled before the game
+ * is shown (vkr.c pcache_warm; 37 s on the console for 908, run 89), behind a screen that says so: a
+ * picture made once on the CPU (letters as dots, 5x7) and a bar of plain quads. The game's own frames wait:
+ * the executor is held in this flip. H2NX_FIRST_START=0: no screen, the list is built behind the game as
+ * before. H2NX_FIRST_START_TEST=<frames> (any build): the screen over the game's frames, the bar filling
+ * over that many, to look at it. */
+#define FS_W 1280
+#define FS_H 720
+static const char *fs_glyph(char ch)
+{
+    switch (ch) {
+    case 'A': return ".###.#...##...#######...##...##...#";
+    case 'B': return "####.#...##...#####.#...##...#####.";
+    case 'C': return ".###.#...##....#....#....#...#.###.";
+    case 'D': return "####.#...##...##...##...##...#####.";
+    case 'E': return "######....#....####.#....#....#####";
+    case 'F': return "######....#....####.#....#....#....";
+    case 'G': return ".###.#...##....#.####...##...#.####";
+    case 'H': return "#...##...##...#######...##...##...#";
+    case 'I': return ".###...#....#....#....#....#...###.";
+    case 'L': return "#....#....#....#....#....#....#####";
+    case 'M': return "#...###.###.#.##.#.##...##...##...#";
+    case 'N': return "#...###..##.#.##..###...##...##...#";
+    case 'O': return ".###.#...##...##...##...##...#.###.";
+    case 'P': return "####.#...##...#####.#....#....#....";
+    case 'R': return "####.#...##...#####.#.#..#..#.#...#";
+    case 'S': return ".#####....#.....###.....#....#####.";
+    case 'T': return "#####..#....#....#....#....#....#..";
+    case 'U': return "#...##...##...##...##...##...#.###.";
+    case 'Y': return "#...##...#.#.#...#....#....#....#..";
+    case '.': return "................................#..";
+    case '3': return "####.....#....#.###.....#....#####.";
+    case '0': return ".###.#...##..###.#.###..##...#.###.";
+    default:  return "...................................";
+    }
+}
+static void fs_text(uint32_t *px, const char *s, int cy, int cell, uint32_t rgb)
+{
+    int n = (int)strlen(s), x0 = (FS_W - (n * 6 - 1) * cell) / 2, i, gx, gy, x, y;
+    float r = cell * 0.46f;
+    for (i = 0; i < n; i++) {
+        const char *g = fs_glyph(s[i]);
+        for (gy = 0; gy < 7; gy++)
+            for (gx = 0; gx < 5; gx++) {
+                if (g[gy * 5 + gx] != '#')
+                    continue;
+                for (y = 0; y < cell; y++)
+                    for (x = 0; x < cell; x++) {     /* a round dot with a soft edge */
+                        float dx = x + 0.5f - cell * 0.5f, dy = y + 0.5f - cell * 0.5f;
+                        float d = r - sqrtf(dx * dx + dy * dy), a = d >= 1.0f ? 1.0f : d <= 0.0f ? 0.0f : d;
+                        int X = x0 + (i * 6 + gx) * cell + x, Y = cy + gy * cell + y;
+                        uint32_t *p, c[3];
+                        int k;
+                        if (a <= 0.0f || X < 0 || X >= FS_W || Y < 0 || Y >= FS_H)
+                            continue;
+                        p = &px[Y * FS_W + X];
+                        for (k = 0; k < 3; k++) {
+                            float bg = (float)((*p >> (k * 8)) & 255u), fg = (float)((rgb >> (k * 8)) & 255u);
+                            c[k] = (uint32_t)(bg + (fg - bg) * a + 0.5f);
+                        }
+                        *p = 0xFF000000u | c[2] << 16 | c[1] << 8 | c[0];
+                    }
+            }
+    }
+}
+static VkrTex *fs_picture(void)
+{
+    static const uint64_t key = 0x4832464952535434ull;      /* "H2FIRST4" */
+    VkrTex *t = vkr_tex_find(s_vk, key);
+    uint32_t *px;
+    int x, y;
+    if (t)
+        return t;
+    if (!(px = (uint32_t *)malloc((size_t)FS_W * FS_H * 4)))
+        return NULL;
+    for (y = 0; y < FS_H; y++)
+        for (x = 0; x < FS_W; x++) {        /* night blue, lighter around the middle, a little grain against banding */
+            float u = (x - FS_W * 0.5f) / (FS_W * 0.62f), v = (y - FS_H * 0.56f) / (FS_H * 0.75f);
+            float g = 1.0f - (u * u + v * v), n = (float)((x * 7 + y * 13 + ((x ^ y) & 3) * 5) & 7) / 7.0f - 0.5f;
+            int r, gg, b;
+            if (g < 0.0f) g = 0.0f;
+            g = g * g;
+            r = (int)(3.0f + 5.0f * g + n); gg = (int)(6.0f + 20.0f * g + n); b = (int)(12.0f + 44.0f * g + n);
+            px[y * FS_W + x] = 0xFF000000u | (uint32_t)(r < 0 ? 0 : r) << 16 | (uint32_t)(gg < 0 ? 0 : gg) << 8
+                             | (uint32_t)(b < 0 ? 0 : b);
+        }
+    fs_text(px, "PREPARING GRAPHICS", 268, 7, 0xE6F2FFu);
+    fs_text(px, "FIRST START ONLY. AROUND 30 SECONDS.", 448, 4, 0x8FB4DAu);
+    t = vkr_tex_create(s_vk, key, FS_W, FS_H, px);
+    free(px);
+    return t;
+}
+static void fs_quad(float x0, float y0, float x1, float y1, float r, float g, float b, VkrTex *t)
+{
+    static const float corner[6][2] = { {0,0},{1,0},{1,1},{0,0},{1,1},{0,1} };
+    VkrDrawState st;
+    VkrVertex q[6];
+    int i;
+    memset(&st, 0, sizeof st);
+    memset(q, 0, sizeof q);
+    st.write_mask = 0xF;
+    st.depth_func = 0x207;
+    if (t) {
+        st.tex[0] = t;
+        st.addr_u[0] = st.addr_v[0] = 3;
+        st.u.stage_program = 1;
+        st.u.tex_scale[0][0] = st.u.tex_scale[0][1] = 1.0f;
+    }
+    for (i = 0; i < 6; i++) {
+        q[i].pos[0] = (x0 + corner[i][0] * (x1 - x0)) * (float)s_w;
+        q[i].pos[1] = (y0 + corner[i][1] * (y1 - y0)) * (float)s_h;
+        q[i].pos[3] = 1.0f;
+        q[i].d0[0] = r; q[i].d0[1] = g; q[i].d0[2] = b; q[i].d0[3] = 1.0f;
+        q[i].fog[0] = 1.0f;
+        q[i].tex[0][0] = corner[i][0]; q[i].tex[0][1] = corner[i][1]; q[i].tex[0][3] = 1.0f;
+    }
+    vkr_draw(s_vk, q, 6, seq_indices(6), 6, &st);
+}
+/* The screen with the bar at `part` (0 to 1); `frame` moves the glint along it. */
+static void fs_draw(float part, uint32_t frame)
+{
+    const float bx0 = 0.30f, bx1 = 0.70f, by0 = 0.560f, by1 = 0.568f;
+    float fill = bx0 + (bx1 - bx0) * (part < 0.0f ? 0.0f : part > 1.0f ? 1.0f : part);
+    float gl = bx0 + (bx1 - bx0) * (float)(frame % 150u) / 150.0f;
+    VkrTex *t = fs_picture();
+    vkr_offscreen_done(s_vk);
+    vkr_use_zeta(s_vk, 0);
+    vkr_set_scissor(s_vk, 0, 0, s_w, s_h);
+    if (t)
+        fs_quad(0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, t);
+    else
+        fs_quad(0.0f, 0.0f, 1.0f, 1.0f, 0.02f, 0.04f, 0.09f, NULL);
+    fs_quad(bx0, by0, bx1, by1, 0.07f, 0.13f, 0.22f, NULL);                 /* the track */
+    if (fill > bx0)
+        fs_quad(bx0, by0, fill, by1, 0.37f, 0.71f, 1.0f, NULL);
+    if (gl < fill - 0.02f)
+        fs_quad(gl, by0, gl + 0.02f, by1, 0.75f, 0.90f, 1.0f, NULL);        /* a glint moving along what is filled */
+}
+static void first_start_screen(uint32_t color_va)
+{
+    static int state = -1, test;
+    static uint32_t frame;
+    uint32_t done = 0, total = 0;
+    if (state < 0) {
+        const char *e = getenv("H2NX_FIRST_START"), *t = getenv("H2NX_FIRST_START_TEST");
+        state = !(e && *e == '0');
+        test = t ? atoi(t) : 0;
+    }
+    if (test > 0) {                         /* over the game's frames */
+        fs_draw((float)(frame % (uint32_t)test) / (float)test, frame);
+        frame++;
+        return;
+    }
+    if (state != 1)
+        return;
+#if defined(__SWITCH__)
+    /* Run 91: the screen never came. The first flips are before the renderer presents (it starts in the
+     * first vkr_flip_submit), and the one look had been spent on them. */
+    if (!vkr_presenting(s_vk))
+        return;
+    state = 0;                              /* once a run */
+    if (!vkr_warm_progress(s_vk, &done, &total))
+        return;
+    {
+        float shown = 0.0f;
+        uint32_t held = 0;
+        fprintf(stderr, "[VKR] first start: the pipeline list is built behind a screen\n");
+        for (;;) {
+            int going = vkr_warm_progress(s_vk, &done, &total);
+            float want = !going ? 1.0f : total ? (float)done / (float)total : 0.0f;
+            shown += (want - shown) * 0.08f;        /* the bar glides */
+            if (!going && shown > 0.995f && ++held > 20)
+                break;
+            if (frame > 60u * 600u)                 /* ten minutes: something is wrong, on with the game */
+                break;
+            fs_draw(shown, frame++);
+            if (!flip_async(color_va))
+                break;
+        }
+        fprintf(stderr, "[VKR] first start: %u frames of the screen\n", frame);
+    }
+#else
+    state = 0;
+    (void)color_va; (void)done; (void)total;
+#endif
+}
+
 static int be_readback(uint32_t color_va)
 {
     static uint8_t *frame;
@@ -2017,6 +2277,7 @@ static int be_readback(uint32_t color_va)
     if (!s_w || !s_h || !s_pitch)
         return 0;
     vkr_offscreen_done(s_vk);
+    first_start_screen(color_va);
     {   /* H2VK_SHOW=<hex address> (bring-up): show that GPU target instead of the frame */
         const char *show = getenv("H2VK_SHOW");
         VkrTex *ot = show ? vkr_offscreen_tex(s_vk, (uint32_t)strtoul(show, NULL, 16)) : NULL;
@@ -2148,6 +2409,7 @@ void h2nx_pad_seen(unsigned port, uint16_t buttons)     /* xinput_device.c, at e
     int both = (buttons & 0xC0) == 0xC0;    /* XBOX_GAMEPAD_LEFT_THUMB, _RIGHT_THUMB */
     if (port > 3)
         return;
+    lat_press(port, buttons);
     if (both && !was[port])
         s_tube_off = !s_tube_off;
     was[port] = both;
@@ -2159,8 +2421,7 @@ static int s_dock_60;                       /* docked now, at 60 frames a second
 extern int g_halo2_single_vblank;           /* nx_main.c: the game's frame target */
 void h2_interp_set_enabled(int on);         /* src/h2_interp.c */
 
-static int s_dock_h;                        /* the dock's lines; 0: handheld */
-static int s_hh_slow;                       /* handheld: the menus at 720 lines took too long, back to 480 */
+static int s_dock_h;                        /* the most lines to draw (the dock's, 720 handheld); 0: fixed */
 
 static void dock_res(int win_w, int win_h, int lines)
 {
@@ -2174,7 +2435,7 @@ static void dock_follow(int win_w, int win_h, int *lines)
 {
     static const int steps[] = { 1080, 900, 720, 600, 480 };
     static uint32_t since, room, said, over;
-    const int nsteps = s_dock_60 ? 5 : 3;   /* under 720 lines only for 60 frames a second */
+    const int nsteps = s_dock_60 || s_dock_h <= 720 ? 5 : 3;   /* docked at 30: not under 720 lines */
     double worst, ms;
     unsigned n;
     int k;
@@ -2184,16 +2445,7 @@ static void dock_follow(int win_w, int win_h, int *lines)
     ms = vkr_gpu_ms(s_vk, &worst, &n);
     if (++said % 5 == 0)
         fprintf(stderr, "[RES] the GPU: %.1f ms a frame (worst %.1f) at %d lines\n", ms, worst, *lines);
-    if (!s_dock_h) {                        /* handheld: only the menus' 720 lines are watched */
-        over = *lines > 480 && ms > 30.0 ? over + 1 : 0;
-        if (over >= 3) {
-            over = 0;
-            s_hh_slow = 1;
-            fprintf(stderr, "[RES] %.1f ms of the GPU a frame in the menus: back to 480 lines\n", ms);
-        }
-        return;
-    }
-    if (ms <= 0.0)
+    if (!s_dock_h || ms <= 0.0)             /* a fixed resolution */
         return;
     over = ms > s_gpu_full ? over + 1 : 0;
     if (over >= 3) {                        /* three checks in a row: a load or one heavy second is not a reason */
@@ -2226,7 +2478,7 @@ static void dock_follow(int win_w, int win_h, int *lines)
 
 static void display_follow(void)
 {
-    static int env = -1, fixed, last = -1, off = -1, lines = 480, win_w, win_h, want60, ui_res;
+    static int env = -1, fixed, hfixed, last = -1, off = -1, lines = 480, win_w, win_h, want60, ui_res;
     uint32_t opts, mode = 0, net = 0;
     int docked, ui, key;
     if (env < 0) {
@@ -2236,6 +2488,13 @@ static void display_follow(void)
         fixed = r ? atoi(r) : 0;
         if (fixed < 480 || fixed > 1080)
             fixed = 0;
+        /* Handheld: up to the screen's own 720 lines at 30 frames a second, by the GPU's time like the dock
+         * (run 81: 7 to 12 ms at 480 lines in play at 307 MHz). H2NX_HANDHELD_RES=480: the original's 480
+         * lines always, as before; any number from 480 to 720 is kept. The tube look stays at 480. */
+        r = getenv("H2NX_HANDHELD_RES");
+        hfixed = env ? 480 : r ? atoi(r) : 0;
+        if (hfixed < 480 || hfixed > 720)
+            hfixed = 0;
     }
     if (!vkr_presenting(s_vk))
         return;
@@ -2247,34 +2506,38 @@ static void display_follow(void)
         memcpy(&mode, GUEST_PTR(opts + 8), 4);
         memcpy(&net, GUEST_PTR(opts + 12), 1);
     }
-    /* Menus and loading screens at the screen's own lines: 720 handheld, where a game stays
-     * at the original's 480, and straight back to the dock's lines when a game that had stepped down ends.
-     * H2NX_UI_RES=0: as before. */
+    /* Menus and loading screens start at the screen's own lines again, whatever the last game had stepped
+     * down to. H2NX_UI_RES=0: no such reset. */
     if (!ui_res)
         ui_res = getenv("H2NX_UI_RES") && getenv("H2NX_UI_RES")[0] == '0' ? -1 : 1;
     ui = ui_res > 0 && mode != 1 && mode != 2;
-    if (!ui)
-        s_hh_slow = 0;
-    key = docked | (ui && !s_hh_slow) << 1;
+    key = docked | ui << 1;
     if (key != last) {
         s32 w = 1280, h = 720;
-        int hh720 = !docked && (key & 2) && !env;
         last = key;
         if (docked) {
             if (R_FAILED(appletGetDefaultDisplayResolution(&w, &h)) || w < 1280 || h < 720 || w > 1920 || h > 1080) {
                 w = 1920;
                 h = 1080;
             }
-        } else if (!env && !hh720) {
+        } else if (!env && hfixed == 480) {
             w = 854;
             h = 480;
         }
         win_w = (int)w;
         win_h = (int)h;
-        s_dock_h = docked && !fixed ? win_h : 0;
-        lines = docked ? (fixed ? fixed : win_h) : hh720 ? 720 : 480;
+        s_dock_h = docked ? (fixed ? 0 : win_h) : hfixed ? 0 : 720;
+        lines = docked ? (fixed ? fixed : win_h) : hfixed ? hfixed : 720;
+        /* Handheld menus stay at 480 lines: they draw 60 frames a second, and at 720 and 600 lines the GPU
+         * at 307 MHz took 20 to 100 ms a frame by its fence where the measure said 7 to 27 (run 86): frames
+         * queued behind it, a press showed 30 to 100 ms late and the heavier screens ran at 17 to 24 frames a
+         * second. At 480 lines the same screens measured 3 ms (run 84). H2NX_UI_RES=0 lets them follow. */
+        if (!docked && ui && !hfixed) {
+            s_dock_h = 0;
+            lines = 480;
+        }
         fprintf(stderr, "[RES] %s, %s\n", docked ? "docked" : "handheld", ui ? "menus or loading" : "in a game");
-        if (lines == 480)
+        if (lines == 480 && win_h == 480)
             vkr_set_display_xy(s_vk, (uint32_t)win_w, (uint32_t)win_h, 1.0f, 1.0f);
         else
             dock_res(win_w, win_h, lines);
@@ -2285,7 +2548,13 @@ static void display_follow(void)
          * (*(0x4F3218) + 8, h2_coop.c): +0 the mode (1 campaign, 2 multiplayer; the menus are neither), +4 the
          * network mode (1 local). Multiplayer, System Link and Live stay at the game's own 30, as do the menus.
          * The game's loop reads the target each frame; the blend switches at a frame's start. */
-        int solo = mode == 1 && net == 1;
+        /* one player on this console: the count of local players with a profile at 0x56B000 (h2_diag.c; 1 in
+         * a solo level on the desktop). Two players' campaign on one console reads mode 1, network mode 1 as
+         * well, draws two views, and has not been run at 60: it stays at 30. */
+        uint32_t local = 0;
+        int solo;
+        memcpy(&local, GUEST_PTR(0x56B000u), 4);
+        solo = mode == 1 && net == 1 && local == 1;
         int on = want60 && docked && solo;
         if (on != s_dock_60) {
             s_dock_60 = on;
@@ -2294,11 +2563,15 @@ static void display_follow(void)
             /* Runs 71 and 73: at 1080 lines with 11.4 ms measured the frames came at 45 a second and the
              * game thread spun in the title's wait for push-buffer room (sub_00404A50); at 900 lines
              * with 8.9 ms they came at 60. The measure leaves out part of a frame's GPU time. */
-            s_gpu_full = on ? 10.5 : 30.0;
-            s_gpu_room = on ? 8.0 : 25.0;
             fprintf(stderr, "[RES] %s\n", on ? "60 frames a second (docked campaign)" : "30 frames a second");
         }
     }
+    /* Handheld at 30: the menus at 720 lines measured 27 to 36 ms and lost frames (run 81), and the measure
+     * leaves out part of a frame's GPU time: down from 26 ms, up when the next step would stay under 20. */
+    /* Run 86: the pause menu over a game at 720 lines measured 24.7 ms and came every 42 ms; play at 19.6
+     * kept 30. Down from 22. */
+    s_gpu_full = s_dock_60 ? 10.5 : docked ? 30.0 : 22.0;
+    s_gpu_room = s_dock_60 ? 8.0 : docked ? 25.0 : 17.0;
     if (s_tube_off != off) {
         off = s_tube_off;
         vkr_set_tube(s_vk, env && !off);

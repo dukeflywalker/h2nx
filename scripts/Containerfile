@@ -1,0 +1,6 @@
+# The tools h2nx's build needs: devkitPro's own image (devkitA64, libnx, the
+# Switch libraries) and a few Debian packages. No game files go in here.
+FROM docker.io/devkitpro/devkita64:latest
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        glslang-tools python3-venv g++ pkg-config libsdl2-dev libssl-dev libepoxy-dev xz-utils && \
+    rm -rf /var/lib/apt/lists/*

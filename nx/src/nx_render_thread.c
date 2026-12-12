@@ -338,6 +338,12 @@ static void rt_flip(void)
     uint32_t spins = 0;
     put_small(OP_FLIP, 0, 0);
     s_flips_in++;
+#if defined(__SWITCH__)
+    {
+        extern void h2nx_lat_queued(void);      /* nx_vk_backend.c, H2NX_LAT */
+        h2nx_lat_queued();
+    }
+#endif
     while (s_flips_in - __atomic_load_n(&s_flips_out, __ATOMIC_ACQUIRE) > 1) {
         if (spins++ < 64) sched_yield(); else nap_us(100);
     }

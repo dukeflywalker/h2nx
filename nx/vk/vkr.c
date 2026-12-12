@@ -306,7 +306,9 @@ struct VkrContext {
     int pdelta_cur;                 /* -1: no chunk (no cache file): new pipelines go to pcache */
     unsigned char pdelta_old[PCACHE_DMAX];  /* chunk files of earlier runs, merged into pcache */
     int pcache_compact;             /* write pcache whole once, then remove those files */
-    int warm_started, warm_quit, warm_done;   /* the pipeline list's warm-up thread (pcache_warm) */
+    int warm_started, warm_quit, warm_done;
+    int warm_cold;                       /* no cache from an earlier run: vkr_warm_progress */
+    uint32_t warm_i, warm_n;   /* the pipeline list's warm-up thread (pcache_warm) */
     double pcache_saved_ms;         /* when it was last written (vkr_now_ms) */
     struct SamplerEntry { uint32_t key, border; VkSampler s; } samplers[64];
     int nsamplers;
@@ -995,6 +997,7 @@ static void pcache_load(VkrContext *c)
     }
     if (c->pcache && s_pcache_path[0] && !pcache_new_chunk(c))
         c->pcache_compact = 1;          /* no index free: new pipelines go to the cache, written whole */
+    c->warm_cold = c->pcache && s_pcache_path[0] && n <= 0 && dbytes <= 0;
     fprintf(stderr, "[VKR] pipeline cache %s: %ld bytes loaded, %d chunk files merged (%ld bytes)%s%s\n",
             s_pcache_path[0] ? s_pcache_path : "(off)", n, nd, dbytes,
             c->pcache ? "" : " -- no cache", c->pcache_compact ? ", to be written whole" : "");
@@ -1870,6 +1873,22 @@ static VkPipeline create_pipeline(VkrContext *c, const uint32_t *key)
     return create_pipeline_ex(c, key, 0);
 }
 
+static void warm_start(VkrContext *c);
+/* h2nx: a first start (no cache from an earlier run) with a list to build: 1 while the warm-up runs, with
+ * how far it is, for a screen to wait behind (nx_vk_backend.c first_start_screen); 0 otherwise. */
+int vkr_warm_progress(VkrContext *c, uint32_t *done, uint32_t *total)
+{
+    if (!c->warm_cold)
+        return 0;
+    if (!c->warm_started)
+        warm_start(c);
+    if (__atomic_load_n(&c->warm_done, __ATOMIC_ACQUIRE))
+        return 0;
+    *done = __atomic_load_n(&c->warm_i, __ATOMIC_ACQUIRE);
+    *total = __atomic_load_n(&c->warm_n, __ATOMIC_ACQUIRE);
+    return 1;
+}
+
 /* Compiles specialized pipelines in the background: one took ~90 ms on
  * Honeykrisp (once; Mesa's disk cache has it after that). */
 static void *pipe_worker(void *arg)
@@ -1968,7 +1987,7 @@ static int pj_start(VkrContext *c)
 static void *pcache_warm(void *arg)
 {
     VkrContext *c = (VkrContext *)arg;
-    uint32_t i, n, hit = 0, built = 0, failed = 0;
+    uint32_t i, n, hit = 0, built = 0, failed = 0, slow = 0;
     double t0 = vkr_now_ms();
     t_warm = 1;
 #if defined(__SWITCH__)
@@ -1983,14 +2002,25 @@ static void *pcache_warm(void *arg)
     pthread_mutex_lock(&s_mf_lock);
     n = s_mf_warm;
     pthread_mutex_unlock(&s_mf_lock);
+    __atomic_store_n(&c->warm_n, n, __ATOMIC_RELEASE);
     for (i = 0; i < n && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE); i++) {
         uint32_t r[PCACHE_REC_WORDS], key[PCACHE_KEY_WORDS];
         VkPipeline p;
+        __atomic_store_n(&c->warm_i, i, __ATOMIC_RELEASE);
         pthread_mutex_lock(&s_mf_lock);
         memcpy(r, s_mf[i], sizeof r);
         pthread_mutex_unlock(&s_mf_lock);
         mf_key(c, r, key);
-        if ((p = create_pipeline_ex(c, key, 1)) != VK_NULL_HANDLE)
+        {
+            /* Run 89, an empty cache on the console: all 908 came back as "in the cache" at 40 ms each
+             * and nothing was written. NVK compiles there whatever the flag says, so one that took as long
+             * as a compile counts for the save below. */
+            double t1 = vkr_now_ms();
+            p = create_pipeline_ex(c, key, 1);
+            if (p != VK_NULL_HANDLE && vkr_now_ms() - t1 > 5.0)
+                slow++;
+        }
+        if (p != VK_NULL_HANDLE)
             hit++;
         else {
 #if defined(__SWITCH__)
@@ -2010,9 +2040,14 @@ static void *pcache_warm(void *arg)
         }
         vkDestroyPipeline(c->dev, p, NULL);
     }
-    fprintf(stderr, "[VKR] pipeline warm-up: %u listed, %u already in the cache, %u built, %u failed, in %.1f s\n",
-            n, hit, built, failed, (vkr_now_ms() - t0) / 1000.0);
-    if (built && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE))
+    fprintf(stderr, "[VKR] pipeline warm-up: %u listed, %u already in the cache (%u of them slowly), %u built, %u failed, in %.1f s\n",
+            n, hit, slow, built, failed, (vkr_now_ms() - t0) / 1000.0);
+    if (slow && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE)) {
+        /* Run 92: those went into the cache itself, not a chunk, and the save found nothing new: the cache
+         * whole, now. */
+        c->pcache_compact = 1;
+        pcache_save(c, 1);
+    } else if (built && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE))
         pcache_save(c, 2);
     __atomic_store_n(&c->warm_done, 1, __ATOMIC_RELEASE);
     return NULL;

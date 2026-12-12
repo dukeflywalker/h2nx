@@ -1,77 +1,128 @@
-# Building h2nx
+# Making h2nx on your computer
 
-You need a PC with Linux, or Windows with [WSL2](https://learn.microsoft.com/windows/wsl/install), plus about 20 GB of free space. 16 GB of memory or more is best. It has only been tested on one Linux PC so far, so please report anything that goes wrong.
+This turns your own Halo 2 disc into a game your Switch can run. You install two programs, download one file, and run one command. Expect it to take 20 minutes to an hour, mostly waiting.
 
-## 1. Install the tools
+It has been tested on Linux. Windows should work the same way but hasn't been tested yet, so please [report](../../../issues/new/choose) anything that goes wrong.
 
-**Ubuntu, Debian or WSL2:**
+## 1. Install two programs
 
-```bash
-sudo apt install git python3 python3-venv cmake ninja-build gcc g++ xz-utils pkg-config glslang-tools libsdl2-dev libssl-dev
-```
+You need **git**, which downloads h2nx, and **Podman**, which runs the build in a sealed box with all the Switch tools already inside.
 
-**Arch:**
+### On Windows 10 or 11
 
-```bash
-sudo pacman -S git python cmake ninja gcc xz shaderc sdl2-compat openssl
-```
+1. Click Start, type **PowerShell**, right-click it and choose **Run as administrator**.
+2. Type this and press Enter, then restart your computer when it asks:
 
-Then install devkitPro, which makes Switch programs. Follow [devkitPro's guide](https://devkitpro.org/wiki/Getting_Started), then run:
+   ```
+   wsl --install
+   ```
 
-```bash
-sudo dkp-pacman -S switch-dev switch-sdl2
-```
+3. After the restart, an **Ubuntu** window opens. Pick a username and password when it asks. (You won't see the password as you type. That's normal.)
+4. In that Ubuntu window, type this and press Enter:
 
-## 2. Get h2nx
+   ```bash
+   sudo apt update && sudo apt install -y git podman
+   ```
+
+Use this Ubuntu window for every step below. You can open it again any time from the Start menu.
+
+### On Linux
+
+Open a terminal and run the line for your system:
+
+- **Ubuntu, Linux Mint, Debian, Pop!_OS:** `sudo apt install -y git podman`
+- **Fedora:** `sudo dnf install -y git podman`
+- **Arch, EndeavourOS, Manjaro:** `sudo pacman -S git podman`
+
+## 2. Download h2nx
 
 ```bash
 git clone https://github.com/milkydino/h2nx.git
 cd h2nx
 ```
 
-## 3. Get your disc ready
+## 3. Get your two game files ready
 
-Make an image of **your own Halo 2 disc** (`.iso` or `.xiso`). It must be the USA/Europe version. The build checks it and tells you if it's a different one.
+Put both of these in your **Downloads** folder.
 
-## 4. Get title update 1.5
+- **Your Halo 2 disc image**, a `.iso` file made from your own disc. It must be the USA/Europe version. The build checks it and tells you if it's the wrong one.
+- **Halo 2's last update (1.5).** Go to the [halo2-recomp releases page](https://github.com/dalves408/halo2-recomp/releases) and download the file named `Halo2-Recomp-v…-Windows-x64.zip`. Leave it zipped. *(If you have an Xbox with the update, you can use its `default.xbe` and `downloader.xbe` in a folder instead.)*
 
-h2nx uses the game's last update, and it isn't included here. Use either of these:
+## 4. Run the build
 
-- **The release ZIP from [halo2-recomp](https://github.com/dalves408/halo2-recomp/releases)**, the PC project. Download `Halo2-Recomp-v…-Windows-x64.zip` and leave it zipped.
-- **Your own Xbox**, if it has the update. Put its `default.xbe` and `downloader.xbe` in a folder.
+Type the command for your system. Change the two file names to match yours, and keep the quotes.
 
-## 5. Build
+**Windows** (replace `YOURNAME` with your Windows user name):
 
 ```bash
-./build.sh --disc "Halo 2.iso" --update Halo2-Recomp-v1.2.0-Windows-x64.zip
+./build.sh --disc "/mnt/c/Users/YOURNAME/Downloads/Halo 2.iso" --update "/mnt/c/Users/YOURNAME/Downloads/Halo2-Recomp-v1.2.0-Windows-x64.zip"
 ```
 
-The first build takes a while, anywhere from 10 minutes to over an hour depending on your PC. If it stops partway, run the same command again and it carries on.
+**Linux:**
 
-## 6. Copy it to your Switch
+```bash
+./build.sh --disc "$HOME/Downloads/Halo 2.iso" --update "$HOME/Downloads/Halo2-Recomp-v1.2.0-Windows-x64.zip"
+```
 
-Copy the `out/switch/h2nx` folder to your SD card, inside the card's `switch` folder. Next: [playing](PLAYING.md).
+The first part downloads the Switch tools (about 1 GB). Then it copies your game, translates it, and builds it, saying what it's doing as it goes. If it stops partway, run the same command again. It carries on from where it stopped.
 
-## Options
+## 5. Copy it to your Switch
 
-| Option | What it does |
-| --- | --- |
-| `--devkitpro DIR` | Where devkitPro is, if it's not in `/opt/devkitpro` |
-| `--nvk-sdk DIR` | Where the Vulkan driver files are. Without it, the build downloads them |
-| `--jobs N` | How many files to build at once. Use a low number if your PC runs out of memory |
-| `--no-effects` | Skip the sound effects. Faster to build, but there's no reverb or radio voices |
+When it says **Done**, open the finished folder:
+
+- **Windows:** type `explorer.exe out/switch` and press Enter.
+- **Linux:** open `h2nx/out/switch` in your file manager.
+
+Copy the **h2nx** folder you see there into the **switch** folder on your SD card, so you end up with `/switch/h2nx/h2nx.nro`.
+
+Next: [playing](PLAYING.md).
+
+## Getting a newer version
+
+Open the same window, then:
+
+```bash
+cd h2nx
+git pull
+```
+
+Run the step 4 command again. It's usually quicker than the first time. Copy the new `h2nx.nro` from `out/switch/h2nx` over the old one on your SD card. Your saves stay where they are.
 
 ## If it goes wrong
 
-- **"please install: …"** Something from step 1 is missing.
-- **It gets killed or your PC freezes.** It ran out of memory. Add `--jobs 2`.
-- **The sound effects step fails.** Add `--no-effects` to get going, and please [report it](../../../issues/new/choose).
+- **"install Podman or Docker"**: step 1 didn't finish. Run it again.
+- **"there is no …"**: the file name or folder in your command doesn't match the file. Check the spelling, and keep the quotes.
+- **It gets killed, or your computer freezes**: it ran out of memory. Add `--jobs 2` to the end of the command and run it again.
+- **The sound effects step fails**: add `--no-effects` to the end of the command to get going (you lose reverb and radio voices), and please [report it](../../../issues/new/choose).
+- **Anything else**: [open an issue](../../../issues/new/choose) and paste the last 20 lines from the window.
+
+## Extra options
+
+Add these to the end of the build command.
+
+| Option | What it does |
+| --- | --- |
+| `--jobs N` | How many files to build at once. Lower it if your computer runs out of memory |
+| `--no-effects` | Skip the sound effects. Faster, but no reverb or radio voices |
+| `--container`, `--no-container` | Always, or never, build in the Podman box. By default it's used unless devkitPro is installed |
+| `--devkitpro DIR` | Where devkitPro is, if you installed it yourself somewhere other than `/opt/devkitpro` |
+| `--nvk-sdk DIR` | Where the Switch's Vulkan driver files are. Without it, the build downloads them |
+
+<details>
+<summary>Building without Podman</summary>
+
+If you already use devkitPro, the build uses it instead of the box. Install devkitPro by [its guide](https://devkitpro.org/wiki/Getting_Started), then `sudo dkp-pacman -S switch-dev switch-sdl2`, plus:
+
+- Ubuntu, Debian or WSL2: `sudo apt install git python3 python3-venv cmake ninja-build gcc g++ xz-utils pkg-config glslang-tools libsdl2-dev libssl-dev libepoxy-dev`
+- Arch: `sudo pacman -S git python cmake ninja gcc xz shaderc sdl2-compat openssl libepoxy`
+
+</details>
 
 ## What the build does
 
 1. Copies the game from your disc and adds the update. Every file is checked.
 2. Translates the game's Xbox code to C.
-3. Builds the game for your PC and starts it for a moment without a window, because it unpacks its own sound effects as it starts.
+3. Builds the game for your computer and starts it for a moment without a window, because the game unpacks its own sound effects as it starts.
 4. Builds everything for the Switch.
 
-Everything made from the game stays on your PC, and git ignores it.
+Everything made from the game stays on your computer, and git ignores it.

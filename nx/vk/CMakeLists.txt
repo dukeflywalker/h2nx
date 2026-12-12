@@ -180,17 +180,17 @@ foreach(h ${VSH_PROGS})
     list(APPEND VKR_HEADERS "${ohdr}")
 endforeach()
 
-# h2nx: the pipelines known in advance (tools/gen_pipe_list.py): the lists in
-# build/pipelines/*.keys, from the console and from desktop runs (not in git,
-# as the vertex programs). None, or no Python: an empty table.
+# h2nx: the pipelines known in advance (tools/gen_pipe_list.py): the list
+# shipped in pipelines/h2.keys, and a builder's own in build/pipelines/*.keys
+# (from the console and from desktop runs). No Python: an empty table.
 set(PIPE_LIST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../build/pipelines" CACHE PATH "folder of pipeline lists (*.keys)")
 if(Python3_FOUND)
-    file(GLOB _pipe_lists CONFIGURE_DEPENDS "${PIPE_LIST_DIR}/*.keys")
+    file(GLOB _pipe_lists CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/pipelines/*.keys" "${PIPE_LIST_DIR}/*.keys")
     add_custom_command(
         OUTPUT "${VKR_GEN}/pipe_list.stamp"
         BYPRODUCTS "${VKR_GEN}/pipe_list_gen.h"
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_pipe_list.py"
-                "${PIPE_LIST_DIR}" "${VKR_GEN}/pipe_list_gen.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/pipelines" "${PIPE_LIST_DIR}" "${VKR_GEN}/pipe_list_gen.h"
         COMMAND ${CMAKE_COMMAND} -E touch "${VKR_GEN}/pipe_list.stamp"
         DEPENDS ${_pipe_lists} "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_pipe_list.py"
         VERBATIM)

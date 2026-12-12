@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The pipelines a build knows of in advance, as a C table.
 
-    gen_pipe_list.py <lists dir> <out.h>
+    gen_pipe_list.py <lists dir>... <out.h>
 
 <lists dir>/*.keys: pipeline lists as the renderer writes them
 (vk_pipeline.cache.keys, nx/vk/vkr.c mf_write), from the console and from
@@ -10,8 +10,11 @@ by hash and nothing in it depends on the machine. <out.h> gets every distinct
 record: the console builds those its own list lacks in the background
 (pcache_warm) before play reaches them. Left out: records whose vertex
 program was interpreted with the combiners compiled, from when a build lacked
-that program. No lists: an empty table. The words come from the game's own
-render state: the lists and the header stay out of git.
+that program. No lists: an empty table. nx/vk/pipelines/h2.keys is the list
+gathered in play on a console and a desktop, shipped so that a first play
+does not compile as it goes; build/pipelines/*.keys are a builder's own.
+A record is render state only (blend, depth, combiner and vertex program
+settings as numbers): no code, textures or sound of the game's.
 """
 import glob, os, struct, sys
 
@@ -19,10 +22,10 @@ MAGIC, VERSION, WORDS = 0x4B503248, 1, 48      # vkr.c PCACHE_KEYS_MAGIC, _VERSI
 
 
 def main():
-    src, out = sys.argv[1:3]
+    srcs, out = sys.argv[1:-1], sys.argv[-1]
     seen = []
     have = set()
-    for path in sorted(glob.glob(os.path.join(src, "*.keys"))):
+    for path in [p for src in srcs for p in sorted(glob.glob(os.path.join(src, "*.keys")))]:
         d = open(path, "rb").read()
         if len(d) < 16 or struct.unpack_from("<3I", d) != (MAGIC, VERSION, WORDS):
             print("%s: not a pipeline list of this format, left out" % path, file=sys.stderr)

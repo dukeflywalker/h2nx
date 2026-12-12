@@ -30,3 +30,6 @@ __pycache__/
 *.pyc
 *.log
 .public-files
+
+# the list of graphics settings recorded in play, shipped so a first start can prepare them (no game content)
+!nx/vk/pipelines/*.keys

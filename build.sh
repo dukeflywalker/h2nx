@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build h2nx for your Switch from your own Halo 2 disc. Linux, or Windows
-# with WSL2. docs/BUILDING.md says what to install first.
+# with WSL2. docs/BUILDING.md says what to install first: Podman or Docker
+# is enough, the build then runs in devkitPro's own container.
 #
 #   ./build.sh --disc "Halo 2.iso" --update Halo2-Recomp-v1.2.0-Windows-x64.zip
 #
@@ -12,6 +13,8 @@
 #   --jobs N         files compiled at once (default: by your memory)
 #   --no-effects     leave out the game's sound effects programs (quicker, but
 #                    no reverb or radio voices)
+#   --container      build in the container even if devkitPro is installed
+#   --no-container   never use the container
 #
 # What you get is out/switch/h2nx: copy it to your SD card. It holds code
 # and files from your copy of the game: keep it to yourself.
@@ -19,7 +22,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 H2="$ROOT/halo2-native-tu15"
-DISC="" UPDATE="" EFFECTS=1 JOBS=""
+DISC="" UPDATE="" EFFECTS=1 JOBS="" CONTAINER=auto
+ARGS=("$@")
 NVK_URL="https://github.com/DevCrashDay/OpenTrickyNX/releases/download/nvk-sdk/mesa-switch-nvk-sdk.zip"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -33,10 +37,57 @@ while [ $# -gt 0 ]; do
     --nvk-sdk)    NVK_SDK="$(cd "${2:?}" && pwd)"; shift 2 ;;
     --jobs)       JOBS="${2:?}"; shift 2 ;;
     --no-effects) EFFECTS=0; shift ;;
-    -h|--help)    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --container)  CONTAINER=yes; shift ;;
+    --no-container) CONTAINER=no; shift ;;
+    -h|--help)    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "I don't know the option $1 (try --help)" ;;
     esac
 done
+
+# ---- in a container -------------------------------------------------------
+# devkitPro's image has the Switch tools; scripts/Containerfile adds the few
+# other things. This folder is mounted at its own path, the disc and the
+# update where they are (read only), and the build runs as you.
+have_dkp=0
+for d in "${DEVKITPRO:-}" /opt/devkitpro "$ROOT/build/devkitpro"; do
+    if [ -n "$d" ] && [ -x "$d/portlibs/switch/bin/aarch64-none-elf-cmake" ]; then have_dkp=1; fi
+done
+if [ -z "${H2NX_IN_CONTAINER:-}" ] && { [ "$CONTAINER" = yes ] || { [ "$CONTAINER" = auto ] && [ "$have_dkp" = 0 ]; }; }; then
+    ENGINE=""
+    for e in podman docker; do
+        if command -v "$e" >/dev/null; then ENGINE="$e"; break; fi
+    done
+    if [ -n "$ENGINE" ]; then
+        say "Getting the build tools ready (a container, with $ENGINE; the first time downloads about 1 GB)"
+        "$ENGINE" build -q -t h2nx-build -f "$ROOT/scripts/Containerfile" "$ROOT/scripts" >/dev/null ||
+            die "$ENGINE could not make the build container (is it running, and are you online?)"
+        mounts=(-v "$ROOT:$ROOT")
+        for f in "$DISC" "$UPDATE"; do
+            if [ -n "$f" ]; then
+                [ -e "$f" ] || die "there is no $f"
+                f="$(realpath "$f")"
+                case "$f" in "$ROOT"/*) ;; *) mounts+=(-v "$f:$f:ro") ;; esac
+            fi
+        done
+        args=()
+        i=0
+        while [ $i -lt ${#ARGS[@]} ]; do    # the same options, with whole paths
+            a="${ARGS[$i]}"
+            case "$a" in
+            --disc|--update) args+=("$a" "$(realpath "${ARGS[$((i + 1))]}")"); i=$((i + 2)) ;;
+            --container|--no-container) i=$((i + 1)) ;;
+            *) args+=("$a"); i=$((i + 1)) ;;
+            esac
+        done
+        user=(--user "$(id -u):$(id -g)")
+        if [ "$ENGINE" = podman ]; then user+=(--userns=keep-id); fi
+        tty=()
+        if [ -t 1 ]; then tty=(-t); fi
+        exec "$ENGINE" run --rm "${tty[@]}" "${user[@]}" --security-opt label=disable "${mounts[@]}" -w "$ROOT" \
+            -e H2NX_IN_CONTAINER=1 -e HOME=/tmp h2nx-build bash "$ROOT/build.sh" "${args[@]}"
+    fi
+    [ "$CONTAINER" = yes ] && die "--container needs Podman or Docker"
+fi
 
 # ---- what is needed -------------------------------------------------------
 say "Checking your tools"
@@ -51,7 +102,7 @@ for d in "${DEVKITPRO:-}" /opt/devkitpro "$ROOT/build/devkitpro"; do
     fi
 done
 [ -x "${DEVKITPRO:-/none}/portlibs/switch/bin/aarch64-none-elf-cmake" ] ||
-    die "devkitPro's Switch tools are not installed (docs/BUILDING.md, step 1)"
+    die "install Podman or Docker, or devkitPro's Switch tools (docs/BUILDING.md, step 1)"
 export NVK_SDK="${NVK_SDK:-$ROOT/build/nvk-sdk/portlibs/switch}"
 if [ ! -f "$NVK_SDK/lib/libvulkan.a" ] && [ "$NVK_SDK" = "$ROOT/build/nvk-sdk/portlibs/switch" ]; then
     echo "Getting the Switch's Vulkan driver (Mesa NVK, from OpenTrickyNX):"
@@ -90,11 +141,13 @@ if [ ! -f "$H2/game/tu15-install.json" ]; then
 fi
 
 # ---- the game's code, to C ------------------------------------------------
-if [ ! -f "$ROOT/build/lifted" ]; then
+# again when the translation or its fixes changed (an update with git pull)
+LIFT_ID="$(cat "$ROOT/scripts/lift.sh" "$H2/analysis/apply-gen-patches.py" | sha256sum | cut -c1-16)"
+if [ "$(cat "$ROOT/build/lifted" 2>/dev/null)" != "$LIFT_ID" ]; then
     say "Translating the game's code"
     mkdir -p "$ROOT/build"
     PY="$PY" bash "$ROOT/scripts/lift.sh" game
-    touch "$ROOT/build/lifted"
+    echo "$LIFT_ID" > "$ROOT/build/lifted"
 fi
 
 # ---- the sound effects ----------------------------------------------------

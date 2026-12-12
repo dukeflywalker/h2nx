@@ -172,8 +172,10 @@ extern int g_rpz_on;                      /* h2nx: timing zones (kernel/recomp_p
 extern unsigned long long rpz_now_h(void) __asm__("rpz_now");
 extern void rpz_add_h(int zone, unsigned long long t) __asm__("rpz_add");
 
+volatile uint32_t g_h2nx_game_frames;  /* H2NX_LAT (nx_vk_backend.c): the game thread's frames */
 void h2_vblank_wait(uint32_t target_lo, uint32_t target_hi)
 {
+    g_h2nx_game_frames++;
     int64_t target = (int64_t)(((uint64_t)target_hi << 32) | target_lo);
     if (s_vbl_wait < 0) {
         const char *e = getenv("RECOMP_HALO2_VBLANK_WAIT");

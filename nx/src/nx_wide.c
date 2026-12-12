@@ -288,13 +288,41 @@ static void hud_reset(void) { s_hud_menu = s_hud_moved = s_pieces = 0; }
 static uint32_t s_tick, s_tick_flip;
 static int game_stopped(void) { return s_flip - s_tick_flip >= 6; }
 
+/* A menu screen is open: the game's window manager (title update 1.5: 0x55C428; c_window_manager in
+ * halo2-decompiled's include/unknown_234c64.h, GPL-3.0-or-later, whose function_148262 maps a channel and an
+ * index to a window: read here from its lifted form, sub_0014AD9F) holds each window's current and next screen
+ * at +8 and +0xC. Desktop, Outskirts: none in play, channel 5 window 4 under the pause menu and its settings
+ * screen, none again after Resume. Covers the menus a multiplayer game goes on behind, which the stopped
+ * tick does not. */
+static int menu_open(void)
+{
+    static const struct { uint32_t va, size; int n; } ch[] = {
+        { 0x55C454u, 0, 1 },        /* the default window */
+        { 0x55C4BCu, 0x40, 5 },     /* channel 5 */
+        { 0x55C5FCu, 0x38, 5 },     /* channel 3 */
+        { 0x55C714u, 0x38, 5 },     /* channel 1 */
+        { 0x55C82Cu, 0, 1 },        /* channel 0 */
+        { 0x55C870u, 0, 1 },        /* channel 4 */
+        { 0x55CA38u, 0, 1 },        /* channel 2 */
+    };
+    unsigned i;
+    int k;
+    for (i = 0; i < sizeof ch / sizeof ch[0]; i++)
+        for (k = 0; k < ch[i].n; k++) {
+            uint32_t w = ch[i].va + (uint32_t)k * ch[i].size;
+            if (rd32(w + 8) || rd32(w + 12))
+                return 1;
+        }
+    return 0;
+}
+
 static int hud_side(const Extent *e, float cl, float cw)
 {
     float mid = (e->lo + e->hi) * 0.5f - cl;
     int side = SIDE_NONE, i;
     if (s_hud_flip != s_flip) {
         s_hud_flip = s_flip;
-        s_playing = in_play();
+        s_playing = in_play() && !menu_open();
         hud_reset();
     }
     if (!s_hud || !s_playing || game_stopped())

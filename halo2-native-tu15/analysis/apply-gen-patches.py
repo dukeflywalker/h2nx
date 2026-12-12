@@ -203,6 +203,16 @@ patch(p15, "loc_00236071: ;\n", "loc_00236071: ;\n    h2_diag_screen(MEM32(esp +
 patch(p15, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_diag_screen(uint32_t id, uint32_t arg2);\n",
       "void h2_diag_screen(uint32_t id, uint32_t arg2);")
 
+# 16. The D3D library's wait for push-buffer room (sub_00404A50): its last loop reads the GPU's read pointer
+#     over and over until enough was consumed. On the Xbox that pointer is a GPU register; here another thread
+#     moves it, and the loop took a core from it (console, docked 60, fights: 14% of the game thread's samples
+#     on this loop alone). The hook lets the thread sleep between looks (nx/src/nx_hooks.c).
+p16 = find("void sub_00404A50(void)\n")
+patch(p16, "loc_00404B80: ;\n", "loc_00404B80: ;\n    h2_pb_room_wait();   /* sleep between looks (hand hook) */\n",
+      "h2_pb_room_wait();")
+patch(p16, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_pb_room_wait(void);\n",
+      "void h2_pb_room_wait(void);")
+
 # 12. Camera interpolation, the copies: every render pass copies a view (0x1D dwords) into the
 #     render camera 0x4C65C0 with rep movsd, then builds its view matrix (0x4C6634) from it. The
 #     hook after each copy moves the camera to the frame's blended position (src/h2_interp.c); the
