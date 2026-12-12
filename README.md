@@ -2,6 +2,9 @@
 
 **An unofficial fan port of Halo 2 (original Xbox) to the Nintendo Switch.** It isn't an emulator: the game's own code is translated to run directly on the Switch.
 
+> [!IMPORTANT]
+> **Expect a lot of stutter the first time you play each level.** The first time your Switch meets each of the game's graphics effects, it has to prepare it, and the game hitches while it does. It saves them as you play, so the next time through, that level runs at full speed without those hitches. Push through the first playthrough: it gets smooth.
+
 ![The Scarab in Outskirts](docs/images/scarab.jpg)
 
 **There are no Halo 2 files here.** You build the port yourself, from your own copy of the game.
@@ -21,7 +24,7 @@
 
 - **No online play or System Link.** That's next.
 - **Levels after The Arbiter** haven't been tested on a Switch.
-- **The first time you see new things, it can stutter** while the graphics are prepared. Your Switch remembers them after that.
+- **Stutter the first time through each level,** while your Switch prepares the graphics (see the note at the top).
 - Some sounds are slightly off.
 - It has only been tested on one Switch.
 

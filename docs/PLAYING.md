@@ -5,7 +5,7 @@
 1. **Hold R while opening any game** on your Switch until the Homebrew Menu opens. Don't open it from the Album, which doesn't give the game enough memory.
 2. Start **h2nx**.
 
-The first time you see new things, it can stutter while the graphics are prepared. Your Switch remembers them after that.
+**Expect a lot of stutter the first time you play each level.** Your Switch has to prepare each of the game's graphics effects the first time it meets it, and the game hitches while it does. It saves them as you play, so the next time through, that level runs at full speed without those hitches. Quitting from the HOME menu is fine: at most the last half minute of that work is lost.
 
 ## Controls
 
