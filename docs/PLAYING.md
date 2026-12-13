@@ -45,5 +45,6 @@ They're in `switch/h2nx/SaveData` on your SD card. Copy that folder somewhere sa
 
 - **It closes right away.** Start it by holding R on a game, not from the Album. Then check that `switch/h2nx/game` on your SD card has the game's files in it.
 - **It's slow or choppy docked.** Docked campaign runs at an experimental 60 fps. Add `H2NX_DOCK_60=0` to the settings file to go back to 30. If it's still slow, try `H2NX_DOCK_RES=720`.
+- **"Preparing graphics" takes minutes, not around 30 seconds.** Builds made before 13 December 2026 had this problem. [Get the newer version](BUILDING.md#getting-a-newer-version) and copy the new `h2nx.nro` over the old one. The next start prepares the graphics again, quickly this time.
 - **The "Preparing graphics" screen shows every time.** It should only show once. Please [report it](../../../issues/new/choose) with your `h2nx.log`.
 - **Anything else.** [Open an issue](../../../issues/new/choose) and attach `h2nx.log` from `switch/h2nx` on your SD card. If you've started the game again since the problem, attach `h2nx.prev.log` instead.

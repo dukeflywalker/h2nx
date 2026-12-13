@@ -94,6 +94,7 @@ Run the step 4 command again. It's usually quicker than the first time. Copy the
 - **"there is no …"**: the file name or folder in your command doesn't match the file. Check the spelling, and keep the quotes.
 - **It gets killed, or your computer freezes**: it ran out of memory. Add `--jobs 2` to the end of the command and run it again.
 - **The sound effects step fails**: add `--no-effects` to the end of the command to get going (you lose reverb and radio voices), and please [report it](../../../issues/new/choose).
+- **On the Switch, "Preparing graphics" takes minutes**: your copy was built before 13 December 2026, when the build used an older shader tool. [Get the newer version](#getting-a-newer-version) and copy the new `h2nx.nro` over.
 - **Anything else**: [open an issue](../../../issues/new/choose) and paste the last 20 lines from the window.
 
 ## Extra options
@@ -113,8 +114,10 @@ Add these to the end of the build command.
 
 If you already use devkitPro, the build uses it instead of the box. Install devkitPro by [its guide](https://devkitpro.org/wiki/Getting_Started), then `sudo dkp-pacman -S switch-dev switch-sdl2`, plus:
 
-- Ubuntu, Debian or WSL2: `sudo apt install git python3 python3-venv cmake ninja-build gcc g++ xz-utils pkg-config glslang-tools libsdl2-dev libssl-dev libepoxy-dev`
+- Ubuntu, Debian or WSL2: `sudo apt install git python3 python3-venv cmake ninja-build gcc g++ xz-utils pkg-config glslc glslang-tools libsdl2-dev libssl-dev libepoxy-dev`
 - Arch: `sudo pacman -S git python cmake ninja gcc xz shaderc sdl2-compat openssl libepoxy`
+
+`glslc` must be version 2025 or newer (`glslc --version`). Older ones build shaders that make the first start on the Switch take minutes. Ubuntu 24.04 and Debian 12 ship older ones, so use Podman there.
 
 </details>
 

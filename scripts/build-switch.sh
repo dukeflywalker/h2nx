@@ -41,6 +41,13 @@ if [ ! -f "$BUILD/CMakeCache.txt" ]; then
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
         -DNVK_SDK="$NVK_SDK"
 fi
+# shaders built by another compiler are built again: an old glslc made a first
+# start take minutes, and changing the compiler alone does not rebuild them
+SC="$({ glslc --version 2>/dev/null || glslangValidator --version 2>/dev/null; } | head -1)"
+if [ "$(cat "$BUILD/shader-compiler.txt" 2>/dev/null)" != "$SC" ]; then
+    rm -f "$BUILD"/vk/vkr_gen/*.spv "$BUILD"/vk/vkr_gen/*_spv.h
+    printf '%s\n' "$SC" > "$BUILD/shader-compiler.txt"
+fi
 # every vertex program in the game's files, compiled in (build/vsh-progs)
 for files in "$ROOT/game/files" "$ROOT/halo2-native-tu15/game"; do
     if [ -d "$files/maps" ]; then

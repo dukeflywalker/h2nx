@@ -50,6 +50,11 @@ else()
         message(FATAL_ERROR "Neither glslc nor glslangValidator found (GLSL -> SPIR-V)")
     endif()
     set(VKR_GLSL ${GLSLANGVALIDATOR} -V --target-env vulkan1.3)
+    # Unoptimised SPIR-V is many times slower for the Switch driver to turn
+    # into GPU code: the first start took minutes instead of about 30 seconds.
+    message(WARNING "glslc not found: shaders are built without optimisation, "
+        "and the first start on the Switch will be very slow. Install glslc "
+        "(Debian/Ubuntu: glslc, Arch: shaderc).")
 endif()
 
 set(VKR_GEN "${CMAKE_CURRENT_BINARY_DIR}/vkr_gen")
