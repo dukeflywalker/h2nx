@@ -5,7 +5,7 @@
 1. **Hold R while opening any game** on your Switch, and keep holding until the Homebrew Menu opens. Don't open it from the Album: that doesn't give the game enough memory.
 2. Start **h2nx**.
 
-**The very first time**, you'll see a "Preparing graphics" screen for around 30 seconds while your Switch gets the game's graphics ready. This happens once. After that, the game starts straight away and plays without shader stutter.
+**The very first time**, you'll see a "Preparing graphics" screen while your Switch gets the game's graphics ready. This can take 15 to 25 minutes. Plug the Switch in, leave it running, and don't close the game. It happens once. After that, the game starts straight away and plays without shader stutter.
 
 ## Controls
 
@@ -45,6 +45,5 @@ They're in `switch/h2nx/SaveData` on your SD card. Copy that folder somewhere sa
 
 - **It closes right away.** Start it by holding R on a game, not from the Album. Then check that `switch/h2nx/game` on your SD card has the game's files in it.
 - **It's slow or choppy docked.** Docked campaign runs at an experimental 60 fps. Add `H2NX_DOCK_60=0` to the settings file to go back to 30. If it's still slow, try `H2NX_DOCK_RES=720`.
-- **"Preparing graphics" takes minutes, not around 30 seconds.** Builds made before 13 December 2026 had this problem. [Get the newer version](BUILDING.md#getting-a-newer-version) and copy the new `h2nx.nro` over the old one. The next start prepares the graphics again, quickly this time.
 - **The "Preparing graphics" screen shows every time.** It should only show once. Please [report it](../../../issues/new/choose) with your `h2nx.log`.
 - **Anything else.** [Open an issue](../../../issues/new/choose) and attach `h2nx.log` from `switch/h2nx` on your SD card. If you've started the game again since the problem, attach `h2nx.prev.log` instead.

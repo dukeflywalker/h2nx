@@ -13,7 +13,7 @@
 - **60 fps docked in the campaign.** *(Experimental.)* The game still updates its world 30 times a second, and the port draws a smoothed frame in between. It holds close to 60 in most scenes and dips in busy fights.
 - **A sharp picture.** Up to 1080p docked and 720p handheld. It lowers the resolution for a moment when a scene gets too busy.
 - **Real 16:9 widescreen**, without a stretched HUD.
-- **No shader stutter.** The first time you start it, your Switch spends around 30 seconds preparing the game's graphics. After that, levels play smoothly from the start.
+- **No shader stutter.** The very first time you start it, your Switch prepares all of the game's graphics, which can take 15 to 25 minutes. It happens once. After that, it starts straight away and levels play smoothly from the start.
 - **Split-screen multiplayer** with a second controller.
 - **The original sound effects**, like reverb and radio voices.
 - **Saves and checkpoints.**

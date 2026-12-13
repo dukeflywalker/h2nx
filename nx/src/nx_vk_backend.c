@@ -2103,6 +2103,9 @@ static const char *fs_glyph(char ch)
     case 'U': return "#...##...##...##...##...##...#.###.";
     case 'Y': return "#...##...#.#.#...#....#....#....#..";
     case '.': return "................................#..";
+    case '1': return "..#...##....#....#....#....#...###.";
+    case '2': return ".###.#...#....#...#...#...#...#####";
+    case '5': return "######....####.....#....##...#.###.";
     case '3': return "####.....#....#.###.....#....#####.";
     case '0': return ".###.#...##..###.#.###..##...#.###.";
     default:  return "...................................";
@@ -2139,7 +2142,7 @@ static void fs_text(uint32_t *px, const char *s, int cy, int cell, uint32_t rgb)
 }
 static VkrTex *fs_picture(void)
 {
-    static const uint64_t key = 0x4832464952535434ull;      /* "H2FIRST4" */
+    static const uint64_t key = 0x4832464952535435ull;      /* "H2FIRST5" */
     VkrTex *t = vkr_tex_find(s_vk, key);
     uint32_t *px;
     int x, y;
@@ -2159,7 +2162,7 @@ static VkrTex *fs_picture(void)
                              | (uint32_t)(b < 0 ? 0 : b);
         }
     fs_text(px, "PREPARING GRAPHICS", 268, 7, 0xE6F2FFu);
-    fs_text(px, "FIRST START ONLY. AROUND 30 SECONDS.", 448, 4, 0x8FB4DAu);
+    fs_text(px, "FIRST START ONLY. 15 TO 25 MINUTES.", 448, 4, 0x8FB4DAu);
     t = vkr_tex_create(s_vk, key, FS_W, FS_H, px);
     free(px);
     return t;

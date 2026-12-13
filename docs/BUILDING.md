@@ -94,7 +94,6 @@ Run the step 4 command again. It's usually quicker than the first time. Copy the
 - **"there is no …"**: the file name or folder in your command doesn't match the file. Check the spelling, and keep the quotes.
 - **It gets killed, or your computer freezes**: it ran out of memory. Add `--jobs 2` to the end of the command and run it again.
 - **The sound effects step fails**: add `--no-effects` to the end of the command to get going (you lose reverb and radio voices), and please [report it](../../../issues/new/choose).
-- **On the Switch, "Preparing graphics" takes minutes**: your copy was built before 13 December 2026, when the build used an older shader tool. [Get the newer version](#getting-a-newer-version) and copy the new `h2nx.nro` over.
 - **Anything else**: [open an issue](../../../issues/new/choose) and paste the last 20 lines from the window.
 
 ## Extra options
