@@ -37,7 +37,7 @@ Open a terminal and run the line for your system:
 ## 2. Download h2nx
 
 ```bash
-git clone https://github.com/milkydino/h2nx.git
+git clone https://github.com/dukeflywalker/h2nx.git
 cd h2nx
 ```
 
