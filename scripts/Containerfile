@@ -1,16 +1,15 @@
 # The tools h2nx's build needs: devkitPro's Switch tools (devkitA64, libnx,
 # the Switch libraries), copied from devkitPro's own image, on a newer Debian
-# for its shader compiler. glslc older than 2025 writes shaders the Switch's
-# driver is many times slower to compile: the first start took minutes
-# instead of about 30 seconds. No game files go in here.
+# for its shader compiler (glslc 2025). The package list is shared with the
+# Windows setup (scripts/packages-debian.txt). No game files go in here.
 FROM docker.io/devkitpro/devkita64:latest AS devkitpro
 FROM docker.io/library/debian:trixie-slim
 COPY --from=devkitpro /opt/devkitpro /opt/devkitpro
 ENV DEVKITPRO=/opt/devkitpro \
     PATH=/opt/devkitpro/tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates git curl make cmake ninja-build python3 python3-venv \
-        gcc g++ pkg-config xz-utils glslc glslang-tools \
-        libsdl2-dev libssl-dev libepoxy-dev && \
-    rm -rf /var/lib/apt/lists/*
+COPY packages-debian.txt /tmp/packages-debian.txt
+RUN apt-get update && \
+    sed 's/#.*//; /^[[:space:]]*$/d' /tmp/packages-debian.txt | \
+        xargs apt-get install -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/* /tmp/packages-debian.txt

@@ -1,0 +1,7 @@
+# The PC copy of the Switch's graphics driver that scripts/get-nvk-pc.sh
+# downloads: built by build-nvk-pc.sh (beside this file) in Debian trixie and
+# published as an asset of h2nx's release (until it is, the download fails
+# and the build falls back to the slow first start on the Switch).
+NAME=h2nx-nvk-pc-0ff52079ca-a2bf2b11-x86_64
+URL=https://github.com/dukeflywalker/h2nx/releases/download/nvk-pc-0ff52079ca-a2bf2b11/h2nx-nvk-pc-0ff52079ca-a2bf2b11-x86_64.tar.gz
+SHA256=44cab752f1f9b9d0e3aef5ef58df9422e31faabdf8a607a318e2599fb5f90a52

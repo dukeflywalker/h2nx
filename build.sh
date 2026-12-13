@@ -28,6 +28,8 @@ NVK_URL="https://github.com/DevCrashDay/OpenTrickyNX/releases/download/nvk-sdk/m
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
+# H2NX_PROGRESS=1: a line "@@step NAME" before each long step, for the Windows setup
+step() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then echo "@@step $1"; fi; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -125,6 +127,7 @@ fi
 
 # ---- your disc ------------------------------------------------------------
 if [ ! -f "$H2/game/tu15-install.json" ]; then
+    step disc
     say "Copying the game from your disc (about 4.5 GB)"
     [ -n "$DISC" ] || die "say where your disc is: --disc \"Halo 2.iso\""
     [ -e "$DISC" ] || die "there is no $DISC"
@@ -144,6 +147,7 @@ fi
 # again when the translation or its fixes changed (an update with git pull)
 LIFT_ID="$(cat "$ROOT/scripts/lift.sh" "$H2/analysis/apply-gen-patches.py" | sha256sum | cut -c1-16)"
 if [ "$(cat "$ROOT/build/lifted" 2>/dev/null)" != "$LIFT_ID" ]; then
+    step lift
     say "Translating the game's code"
     mkdir -p "$ROOT/build"
     PY="$PY" bash "$ROOT/scripts/lift.sh" game
@@ -152,12 +156,14 @@ fi
 
 # ---- the sound effects ----------------------------------------------------
 if [ "$EFFECTS" = 1 ] && [ ! -f "$H2/src/recomp/dsp/dsp_programs.c" ]; then
+    step effects
     say "Getting the game's sound effects (it is built for this computer, then started without a window for a moment)"
     bash "$ROOT/scripts/sound-effects.sh" "$JOBS" ||
         die "that did not work. Try again, or build without them: --no-effects"
 fi
 
 # ---- the Switch -----------------------------------------------------------
+step switch
 say "Building for the Switch ($JOBS files at a time)"
 SWITCH_JOBS="$JOBS" bash "$ROOT/scripts/build-switch.sh"
 
@@ -166,6 +172,19 @@ OUT="$ROOT/out/switch/h2nx"
 mkdir -p "$OUT"
 cp "$ROOT/build-switch/h2nx.nro" "$OUT/"
 cp -a --reflink=auto --update "$H2/game" "$OUT/"
+
+# ---- the Switch's graphics, prepared here ---------------------------------
+# Not needed to play: without it the Switch prepares them on its first start.
+step shaders
+say "Preparing the Switch's graphics on this computer"
+rm -f "$OUT/vk_pipeline.cache" "$OUT/vk_pipeline.cache.id"
+if bash "$ROOT/scripts/make-shader-cache.sh" "$OUT"; then
+    first="It starts in seconds the first time too: its graphics are prepared."
+else
+    rm -f "$OUT/vk_pipeline.cache" "$OUT/vk_pipeline.cache.id"
+    first="The graphics couldn't be prepared on this computer (see above), so the
+first start on the Switch takes 15 to 25 minutes, once. Leave it plugged in."
+fi
 cat <<END
 
 Done. Copy this folder to your SD card, so that it ends up as /switch/h2nx:
@@ -173,5 +192,6 @@ Done. Copy this folder to your SD card, so that it ends up as /switch/h2nx:
     $OUT
 
 Then hold R while starting any game to open the Homebrew Menu, and start h2nx.
+$first
 It holds code and files from your own copy of Halo 2: please don't share it.
 END

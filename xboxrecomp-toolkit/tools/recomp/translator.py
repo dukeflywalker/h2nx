@@ -3545,6 +3545,58 @@ class FunctionTranslator:
         return regs
 
 
+# --jobs (translate_batch_split): the functions are translated in forked
+# workers, a run of them at a time, and put back in their order. A worker
+# hands back, besides the code, what translating them added to the lifter's
+# two tallies (referenced_calls, unimplemented); the parent adds those in the
+# same order, so every file written is what one process writes.
+_PAR_STATE = None
+
+
+def _par_translate(bounds):
+    translator, todo = _PAR_STATE
+    lifter = translator.lifter
+    lo, hi = bounds
+    had_calls = set(lifter.referenced_calls)
+    had_unimpl = {m: len(v) for m, v in lifter.unimplemented.items()}
+    codes = [translator.translate_function(addr, info) for addr, info in todo[lo:hi]]
+    calls = [(a, n) for a, n in lifter.referenced_calls.items() if a not in had_calls]
+    unimpl = [(m, v[had_unimpl.get(m, 0):]) for m, v in lifter.unimplemented.items()]
+    return lo, codes, calls, [(m, t) for m, t in unimpl if t]
+
+
+def _translate_all(translator, todo, jobs, progress=None):
+    """translate_function for each (addr, info) in todo, in order; jobs > 1
+    forks that many workers (see _PAR_STATE)."""
+    global _PAR_STATE
+    if jobs <= 1 or len(todo) < 2 or not hasattr(os, "fork"):
+        codes = []
+        for i, (addr, info) in enumerate(todo):
+            if progress:
+                progress(i, addr, info)
+            codes.append(translator.translate_function(addr, info))
+        return codes
+    import multiprocessing
+    size = max(16, len(todo) // (jobs * 16))
+    bounds = [(lo, min(lo + size, len(todo))) for lo in range(0, len(todo), size)]
+    codes = [None] * len(todo)
+    lifter = translator.lifter
+    _PAR_STATE = (translator, todo)
+    try:
+        with multiprocessing.get_context("fork").Pool(jobs) as pool:
+            for lo, part, calls, unimpl in pool.imap(_par_translate, bounds):
+                if progress:
+                    progress(lo, *todo[lo])
+                codes[lo:lo + len(part)] = part
+                for addr, name in calls:
+                    lifter.referenced_calls[addr] = name
+                for m, tail in unimpl:
+                    lifter.unimplemented.setdefault(m, []).extend(tail)
+    finally:
+        _PAR_STATE = None
+    return codes
+
+
 class BatchTranslator:
     """Translates multiple functions and writes C source files."""
 
@@ -3818,7 +3870,8 @@ class BatchTranslator:
 
     def translate_batch_split(self, func_list, output_dir, chunk_size=1000,
                               header_name="recomp_funcs.h",
-                              prefix="recomp", verbose=False, manual=None):
+                              prefix="recomp", verbose=False, manual=None,
+                              jobs=1):
         """
         Translate functions into multiple .c files + a shared header.
 
@@ -3834,6 +3887,9 @@ class BatchTranslator:
         are still declared and still count as defined for stub purposes. This
         is how a game replaces a recompiled XDK routine (a D3D8 entry point,
         say) with one that drives the host runtime instead of the hardware.
+
+        jobs: how many processes translate (see _translate_all); the files
+        are the same whatever it is.
 
         Returns dict with stats and list of generated files.
         """
@@ -3860,18 +3916,24 @@ class BatchTranslator:
             "total_lines": 0,
         }
 
-        for i, (addr, func_info) in enumerate(func_list):
-            name = _func_ident(addr, func_info.get("name", f"sub_{addr:08X}"))
-            if verbose and (i % 500 == 0 or i == len(func_list) - 1):
-                print(f"  [{i+1}/{len(func_list)}] Translating {name}...",
-                      file=sys.stderr)
-
+        todo = []
+        for addr, func_info in func_list:
             if addr in manual:
                 # Hand-written elsewhere: declare it, emit nothing.
-                manual_decls[addr] = name
-                continue
+                manual_decls[addr] = _func_ident(
+                    addr, func_info.get("name", f"sub_{addr:08X}"))
+            else:
+                todo.append((addr, func_info))
 
-            code = self.translator.translate_function(addr, func_info)
+        def progress(i, addr, func_info):
+            if verbose and (i % 500 == 0 or i == len(todo) - 1):
+                name = _func_ident(addr, func_info.get("name", f"sub_{addr:08X}"))
+                print(f"  [{i+1}/{len(todo)}] Translating {name}...",
+                      file=sys.stderr)
+
+        codes = _translate_all(self.translator, todo, jobs, progress)
+        for (addr, func_info), code in zip(todo, codes):
+            name = _func_ident(addr, func_info.get("name", f"sub_{addr:08X}"))
             if code:
                 translations.append((addr, name, code))
                 stats["translated"] += 1

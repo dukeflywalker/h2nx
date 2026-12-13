@@ -113,10 +113,10 @@ Add these to the end of the build command.
 
 If you already use devkitPro, the build uses it instead of the box. Install devkitPro by [its guide](https://devkitpro.org/wiki/Getting_Started), then `sudo dkp-pacman -S switch-dev switch-sdl2`, plus:
 
-- Ubuntu, Debian or WSL2: `sudo apt install git python3 python3-venv cmake ninja-build gcc g++ xz-utils pkg-config glslc glslang-tools libsdl2-dev libssl-dev libepoxy-dev`
-- Arch: `sudo pacman -S git python cmake ninja gcc xz shaderc sdl2-compat openssl libepoxy`
+- Ubuntu, Debian or WSL2: `sudo apt install git python3 python3-venv cmake ninja-build gcc g++ xz-utils pkg-config glslc glslang-tools spirv-tools libsdl2-dev libssl-dev libepoxy-dev libvulkan-dev`
+- Arch: `sudo pacman -S git python cmake ninja gcc xz shaderc spirv-tools sdl2-compat openssl libepoxy vulkan-headers vulkan-icd-loader`
 
-`glslc` must be version 2025 or newer (`glslc --version`). Older ones build shaders that make the first start on the Switch take minutes. Ubuntu 24.04 and Debian 12 ship older ones, so use Podman there.
+`glslc` should be version 2025 or newer (`glslc --version`), which is what h2nx is tested with. Ubuntu 24.04 and Debian 12 ship older ones, so use Podman there.
 
 </details>
 
@@ -126,5 +126,6 @@ If you already use devkitPro, the build uses it instead of the box. Install devk
 2. Translates the game's Xbox code to C.
 3. Builds the game for your computer and starts it for a moment without a window, because the game unpacks its own sound effects as it starts.
 4. Builds everything for the Switch.
+5. Prepares the Switch's graphics on your computer, so the first start on the Switch takes seconds instead of 15 to 25 minutes. For this it downloads a copy of the Switch's graphics driver made to run on a PC (about 5 MB, from h2nx's releases page). If this step can't run, the build still finishes, and the Switch prepares the graphics itself the first time you start it.
 
 Everything made from the game stays on your computer, and git ignores it.

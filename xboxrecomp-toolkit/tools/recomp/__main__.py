@@ -214,6 +214,11 @@ def main():
                         help="List categories and exit")
     parser.add_argument("--header", action="store_true",
                         help="Generate C header file")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
+                        metavar="N",
+                        help="Processes translating at once with --split "
+                             "(default: the CPU count); the files written "
+                             "are the same whatever it is")
     parser.add_argument("--split", type=int, metavar="N",
                         help="Split output into files of N functions each")
     parser.add_argument("--gen-dir",
@@ -517,6 +522,7 @@ def main():
             chunk_size=args.split,
             verbose=args.verbose,
             manual=manual,
+            jobs=max(1, args.jobs),
         )
 
         t_translate = time.time() - t0

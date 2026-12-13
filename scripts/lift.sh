@@ -18,6 +18,8 @@ H2="$ROOT/halo2-native-tu15"
 TK="$ROOT/xboxrecomp-toolkit"
 PY="${PY:-$ROOT/.venv/bin/python}"
 WHAT="${1:-all}"
+# translation processes (tools.recomp --jobs); the files are the same whatever it is
+JOBS="${JOBS:-$(nproc 2>/dev/null || echo 1)}"
 
 "$PY" -c "import capstone" || { echo "no capstone in $PY (python3 -m venv .venv && .venv/bin/pip install capstone)" >&2; exit 1; }
 
@@ -41,7 +43,7 @@ lift_one() {
         --func-id-dir "$A/identified" --output-dir "$A/abi" -v > "$A/abi.log" 2>&1
     echo "[$name] lift";     "$PY" -m tools.recomp "$A/$name" --all --split 150 --game-name "$title" \
         --gen-dir "$gen" --disasm-dir "$A/disasm" --func-id-dir "$A/identified" --abi-dir "$A/abi" \
-        -o "$A/lift" > "$A/lift.log" 2>&1
+        -o "$A/lift" --jobs "$JOBS" > "$A/lift.log" 2>&1
     echo "[$name] hand edits"; "$PY" "$A/apply-gen-patches.py"
     # Every 8/16/32-bit store as an explicit STn: the Switch's page map
     # checks each for device registers (tools/explicit_stores.py).

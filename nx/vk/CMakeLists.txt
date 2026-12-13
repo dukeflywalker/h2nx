@@ -205,6 +205,37 @@ else()
          "#define PIPE_LIST_N 0u\nstatic const uint32_t k_pipe_list[1][48];\n")
 endif()
 
+# h2nx: those pipelines' pixel shaders, specialized here so the Switch's driver
+# compiles small shaders instead of folding the large one down for each
+# (tools/gen_spec_frag.py; without it a first start took 15 to 25 minutes).
+# No Python or spirv-opt: an empty table.
+find_program(SPIRV_OPT spirv-opt)
+set(_spec_frag_names xbox_frag xbox_frag_wdepth xbox_frag_sbump xbox_frag_wdepth_sbump
+    xbox_frag_tags xbox_frag_wdepth_tags)
+set(_spec_frag_spv "")
+set(_spec_frag_hdr "")
+foreach(n IN LISTS _spec_frag_names)
+    list(APPEND _spec_frag_spv "${VKR_GEN}/${n}.spv")
+    list(APPEND _spec_frag_hdr "${VKR_GEN}/${n}_spv.h")
+endforeach()
+if(Python3_FOUND AND SPIRV_OPT)
+    add_custom_command(
+        OUTPUT "${VKR_GEN}/spec_frag.stamp"
+        BYPRODUCTS "${VKR_GEN}/spec_frag_gen.h"
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_spec_frag.py"
+                "${SPIRV_OPT}" "${VKR_GEN}/spec_frag_gen.h" ${_spec_frag_spv} --
+                "${CMAKE_CURRENT_SOURCE_DIR}/pipelines" "${PIPE_LIST_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${VKR_GEN}/spec_frag.stamp"
+        DEPENDS ${_pipe_lists} ${_spec_frag_hdr} "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_spec_frag.py"
+        VERBATIM)
+    list(APPEND VKR_HEADERS "${VKR_GEN}/spec_frag.stamp")
+else()
+    message(WARNING "spirv-opt or Python not found: the Switch's first start will take "
+        "15 to 25 minutes (Debian/Ubuntu: spirv-tools, Arch: spirv-tools)")
+    file(WRITE "${VKR_GEN}/spec_frag_gen.h"
+         "#define SPEC_FRAG_N 0u\nstatic const struct { uint32_t module, off, len, spec[39]; } k_spec_frag[1];\nstatic const uint32_t k_spec_frag_code[1];\n")
+endif()
+
 add_library(vkr STATIC vkr.c ${VKR_HEADERS})
 # vkr_backend.c is added by the game build (needs the toolkit headers).
 target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN}")
@@ -222,3 +253,9 @@ target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
 add_executable(vkr_selftest vkr_selftest.c)
 target_link_libraries(vkr_selftest PRIVATE vkr)
 target_sources(vkr_selftest PRIVATE ../log.c)   # vkr.c logs through log_msg
+
+# h2nx: the console's pipeline cache made on the PC (vkr_make_cache.c,
+# scripts/make-shader-cache.sh)
+add_executable(vkr_make_cache vkr_make_cache.c)
+target_link_libraries(vkr_make_cache PRIVATE vkr)
+target_sources(vkr_make_cache PRIVATE ../log.c)

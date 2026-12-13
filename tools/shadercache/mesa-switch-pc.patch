@@ -1,0 +1,103 @@
+diff --git a/src/nouveau/vulkan/nvk_instance.c b/src/nouveau/vulkan/nvk_instance.c
+index e1258470cec..6459759c172 100644
+--- a/src/nouveau/vulkan/nvk_instance.c
++++ b/src/nouveau/vulkan/nvk_instance.c
+@@ -209,7 +209,7 @@ nvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+ #endif
+    instance->vk.physical_devices.destroy = nvk_physical_device_destroy;
+ 
+-#ifdef HAVE_DL_ITERATE_PHDR
++#if defined(HAVE_DL_ITERATE_PHDR) && !defined(NVK_BUILD_ID_OVERRIDE)
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(nvk_CreateInstance);
+    if (!note) {
+@@ -248,7 +248,7 @@ nvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    *pInstance = nvk_instance_to_handle(instance);
+    return VK_SUCCESS;
+ 
+-#ifdef HAVE_DL_ITERATE_PHDR
++#if defined(HAVE_DL_ITERATE_PHDR) && !defined(NVK_BUILD_ID_OVERRIDE)
+ fail_init:
+    vk_instance_finish(&instance->vk);
+ #endif
+diff --git a/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c b/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c
+index d99d3048056..f71a97f1b92 100644
+--- a/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c
++++ b/src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c
+@@ -116,6 +116,40 @@ nvkmd_nouveau_try_create_pdev(struct _drmDevice *drm_device,
+    /* We get this ourselves */
+    pdev->base.dev_info.nc_atom_size_B = util_cache_granularity();
+ 
++   /* h2nx shader cache tool: NVK_HORIZON_GM20B=1 gives the device the
++    * Switch's own details (nouveau_horizon_get_gm20b_info in
++    * src/nouveau/horizon/nouveau_horizon_device.c), so shaders compile as
++    * they do on the console. For use with the noop drm-shim only.
++    */
++   if (debug_get_bool_option("NVK_HORIZON_GM20B", false)) {
++      struct nv_device_info *info = &pdev->base.dev_info;
++      memset(info, 0, sizeof(*info));
++      info->type = NV_DEVICE_TYPE_SOC;
++      info->device_id = 0x0fe0;
++      info->chipset = 0x12b;
++      strncpy(info->device_name, "NVIDIA Tegra X1 (GM20B)",
++              sizeof(info->device_name) - 1);
++      strncpy(info->chipset_name, "GM20B", sizeof(info->chipset_name) - 1);
++      info->sm = 53;
++      info->gpc_count = 1;
++      info->tpc_count = 2;
++      info->mp_per_tpc = 1;
++      info->max_warps_per_mp = 64;
++      info->cls_eng3d = 0xb197;
++      info->cls_compute = 0xb1c0;
++      info->cls_copy = 0xb0b5;
++      info->cls_eng2d = 0x902d;
++      info->cls_m2mf = 0xa140;
++      info->cls_gpfifo = 0xb06f;
++      info->vram_size_B = 0;
++      info->bar_size_B = 0;
++      info->sm_smem_sizes_kB[0] = 64;
++      info->sm_smem_size_count = 1;
++      info->max_smem_per_wg_kB = 48;
++      info->nc_atom_size_B = 128;
++      info->has_zcull_info = false;
++   }
++
+    /* Nouveau uses the OS page size for all pages, regardless of whether they
+     * come from VRAM or system RAM.
+     */
+diff --git a/src/nouveau/winsys/nouveau_context.c b/src/nouveau/winsys/nouveau_context.c
+index 490fcd63fba..704a8fef289 100644
+--- a/src/nouveau/winsys/nouveau_context.c
++++ b/src/nouveau/winsys/nouveau_context.c
+@@ -13,6 +13,8 @@
+ #include "nvif/ioctl.h"
+ #endif
+ 
++#define NOUVEAU_WS_CONTEXT_MAX_CLASSES 16
++
+ #ifndef __SWITCH__
+ static void
+ nouveau_ws_subchan_dealloc(int fd, struct nouveau_ws_object *obj)
+@@ -69,7 +71,6 @@ nouveau_ws_context_query_classes(int fd, int channel, uint32_t classes[NOUVEAU_W
+ }
+ #endif
+ 
+-#define NOUVEAU_WS_CONTEXT_MAX_CLASSES 16
+ 
+ static uint32_t
+ nouveau_ws_context_find_class(uint32_t classes[NOUVEAU_WS_CONTEXT_MAX_CLASSES], uint8_t type)
+diff --git a/src/vulkan/runtime/vk_instance.c b/src/vulkan/runtime/vk_instance.c
+index 316302221ca..c5bbac4f91b 100644
+--- a/src/vulkan/runtime/vk_instance.c
++++ b/src/vulkan/runtime/vk_instance.c
+@@ -39,7 +39,9 @@
+ #endif
+ 
+ #ifndef _WIN32
+-// #include "dlfcn.h"
++#ifndef __SWITCH__
++#include <dlfcn.h>
++#endif
+ #endif
+ 
+ #define VERSION_IS_1_0(version) \

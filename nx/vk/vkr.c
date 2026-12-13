@@ -27,6 +27,7 @@ extern uint32_t nwindowGetDimensions(struct NWindow *nw, uint32_t *width, uint32
 #include "xbox_vsh_vert_spv.h"
 #include "vsh_progs_gen.h"              /* k_vsh_progs, VSH_PROGS_N: the compiled vertex programs */
 #include "pipe_list_gen.h"              /* k_pipe_list, PIPE_LIST_N: pipelines known when this was built */
+#include "spec_frag_gen.h"             /* k_spec_frag: their pixel shaders, specialized at build time */
 #include "crt_vert_spv.h"
 #include "crt_frag_spv.h"
 #include "tube_frag_spv.h"            /* h2nx */
@@ -266,6 +267,7 @@ struct VkrContext {
     uint64_t vc_hits, vc_copies, vc_saved, vc_copied, vc_checked;   /* per report: spans, bytes */
     VkShaderModule fs_tags[2];                 /* fs, fs_wdepth with rider tags (TAGS) */
     VkShaderModule fs_sbump[2];                /* h2nx: fs, fs_wdepth with signed bump textures (SBUMP) */
+    VkShaderModule *fs_spec;                   /* h2nx: k_spec_frag's, one each (spec_frag_module) */
     int dual_src;                              /* dualSrcBlend enabled */
     int custom_border;                         /* h2nx: VK_EXT_custom_border_color: 1, 2 = also without a format */
     int depth_clamp;                           /* h2nx: depthClamp enabled */
@@ -308,7 +310,8 @@ struct VkrContext {
     int pcache_compact;             /* write pcache whole once, then remove those files */
     int warm_started, warm_quit, warm_done;
     int warm_cold;                       /* no cache from an earlier run: vkr_warm_progress */
-    uint32_t warm_i, warm_n;   /* the pipeline list's warm-up thread (pcache_warm) */
+    uint32_t warm_i, warm_n;   /* the pipeline list's warm-up thread (pcache_warm): done, listed */
+    uint32_t warm_next, warm_hit, warm_built, warm_failed, warm_slow;  /* its workers' (warm_work) */
     double pcache_saved_ms;         /* when it was last written (vkr_now_ms) */
     struct SamplerEntry { uint32_t key, border; VkSampler s; } samplers[64];
     int nsamplers;
@@ -647,6 +650,9 @@ static unsigned long long pcache_shader_id(void)
     for (i = 0; i < sizeof s / sizeof s[0]; i++)
         for (j = 0; j < s[i].n; j++)
             h = (h ^ s[i].p[j]) * 1099511628211ull;
+    if (SPEC_FRAG_N)                    /* h2nx: and the shaders specialized at build time */
+        for (j = 0; j < sizeof k_spec_frag_code / sizeof k_spec_frag_code[0]; j++)
+            h = (h ^ k_spec_frag_code[j]) * 1099511628211ull;
     return h;
 }
 
@@ -1091,6 +1097,31 @@ static void pcache_save(VkrContext *c, int force)
 #endif
 }
 
+/* h2nx: for the shader cache tool (vkr_make_cache.c), after the warm-up: what
+ * this run built (in the chunk caches) merged into the cache, and the cache
+ * written whole with its .id, the file a console would have after its own
+ * first start. 1 if written. */
+int vkr_pcache_write_whole(VkrContext *c)
+{
+    FILE *f;
+    long n = 0;
+    int i;
+    if (!c->pcache || !s_pcache_path[0])
+        return 0;
+    for (i = 0; i < PCACHE_DMAX; i++)
+        if (c->pdelta[i].h && vkMergePipelineCaches(c->dev, c->pcache, 1, &c->pdelta[i].h) != VK_SUCCESS)
+            return 0;
+    remove(s_pcache_path);
+    c->pcache_compact = 1;
+    pcache_save(c, 1);
+    if ((f = fopen(s_pcache_path, "rb"))) {
+        if (fseek(f, 0, SEEK_END) == 0)
+            n = ftell(f);
+        fclose(f);
+    }
+    return n > 0;
+}
+
 static VkrContext *s_pcache_ctx;
 static void pcache_at_exit(void)
 {
@@ -1499,6 +1530,25 @@ static int make_layout(VkrContext *c)
         c->fs_tags[1] = shader(c, xbox_frag_wdepth_tags_spv, xbox_frag_wdepth_tags_spv_len);
         if (!c->fs_tags[0] || !c->fs_tags[1]) c->dual_src = 0;
     }
+    {   /* h2nx: the pixel shaders of the pipelines known in advance, specialized
+         * at build time (tools/gen_spec_frag.py). The driver compiles these many
+         * times faster than the large shader with specialization: a first start
+         * on the Switch took 15 to 25 minutes without them.
+         * H2NX_SPEC_PREBUILT=0: not used. */
+        const char *e = getenv("H2NX_SPEC_PREBUILT");
+        volatile uint32_t nspec = SPEC_FRAG_N;   /* volatile: no constant-operand warning */
+        uint32_t i, n = 0;
+        if (c->spec && nspec && !(e && e[0] == '0') &&
+            (c->fs_spec = calloc(nspec, sizeof *c->fs_spec))) {
+            for (i = 0; i < nspec; i++) {
+                c->fs_spec[i] = shader(c, (const unsigned char *)(k_spec_frag_code + k_spec_frag[i].off),
+                                       k_spec_frag[i].len * 4u);
+                n += c->fs_spec[i] != VK_NULL_HANDLE;
+            }
+        }
+        fprintf(stderr, "[VKR] pixel shaders specialized at build time: %u of %u%s\n", n,
+                (unsigned)SPEC_FRAG_N, e && e[0] == '0' ? " (off: H2NX_SPEC_PREBUILT=0)" : "");
+    }
     di.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
     di.bindingCount = 4; di.pBindings = b;
     CK(vkCreateDescriptorSetLayout(c->dev, &di, NULL, &c->dsl));
@@ -1789,6 +1839,17 @@ static VkPipeline create_pipeline_ex(VkrContext *c, const uint32_t *key, int cac
     spi.mapEntryCount = VKR_SPEC_WORDS; spi.pMapEntries = sme;
     spi.dataSize = VKR_SPEC_WORDS * sizeof key[0]; spi.pData = key + 8;
     stg[1].pSpecializationInfo = &spi;
+    if (c->fs_spec && key[8] == 1u) {   /* h2nx: specialized at build time (gen_spec_frag.py) */
+        uint32_t m = (key[7] & 16u) ? 4u + (uint32_t)w_buffer : (key[7] & 64u) ? 2u + (uint32_t)w_buffer
+                                                                               : (uint32_t)w_buffer;
+        for (i = 0; i < (int)SPEC_FRAG_N; i++)
+            if (k_spec_frag[i].module == m && c->fs_spec[i] &&
+                !memcmp(k_spec_frag[i].spec, key + 8, VKR_SPEC_WORDS * sizeof key[0])) {
+                stg[1].module = c->fs_spec[i];
+                stg[1].pSpecializationInfo = NULL;
+                break;
+            }
+    }
     for (i = 0; i < 8; i++) {
         at[i].location = (uint32_t)i; at[i].binding = 0;
         at[i].format = VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -1984,11 +2045,87 @@ static int pj_start(VkrContext *c)
  * into this run's chunk, then destroyed -- the draw that needs it later
  * finds it in the cache. Lowest priority on core 2 (the executor's): it
  * takes only time the other threads leave. */
+/* One warm-up worker: takes the next pipeline of the list until none is
+ * left. On a first start (the screen up, the game waiting) pcache_warm runs
+ * one on each of the three cores, otherwise only itself. */
+static void warm_work(VkrContext *c, uint32_t n)
+{
+    uint32_t i;
+    while (!__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE) &&
+           (i = __atomic_fetch_add(&c->warm_next, 1, __ATOMIC_ACQ_REL)) < n) {
+        uint32_t r[PCACHE_REC_WORDS], key[PCACHE_KEY_WORDS];
+        VkPipeline p;
+        pthread_mutex_lock(&s_mf_lock);
+        memcpy(r, s_mf[i], sizeof r);
+        pthread_mutex_unlock(&s_mf_lock);
+        mf_key(c, r, key);
+        {
+            /* Run 89, an empty cache on the console: all 908 came back as "in the cache" at 40 ms each
+             * and nothing was written. NVK compiles there whatever the flag says, so one that took as long
+             * as a compile counts for the save below. */
+            double t1 = vkr_now_ms();
+            p = create_pipeline_ex(c, key, 1);
+            if (p != VK_NULL_HANDLE && vkr_now_ms() - t1 > 5.0)
+                __atomic_add_fetch(&c->warm_slow, 1, __ATOMIC_RELAXED);
+        }
+        if (p != VK_NULL_HANDLE)
+            __atomic_add_fetch(&c->warm_hit, 1, __ATOMIC_RELAXED);
+        else {
+#if defined(__SWITCH__)
+            extern void xbox_nx_game_first(int on);          /* fb_present_nx.c, see pipe_worker */
+            xbox_nx_game_first(1);
+#endif
+            p = create_pipeline_ex(c, key, 0);
+#if defined(__SWITCH__)
+            xbox_nx_game_first(0);
+#endif
+            if (p == VK_NULL_HANDLE)
+                __atomic_add_fetch(&c->warm_failed, 1, __ATOMIC_RELAXED);
+            else {
+                __atomic_add_fetch(&c->warm_built, 1, __ATOMIC_RELAXED);
+                pcache_save(c, 0);      /* also with no compile thread yet */
+            }
+        }
+        if (p != VK_NULL_HANDLE)
+            vkDestroyPipeline(c->dev, p, NULL);
+        __atomic_add_fetch(&c->warm_i, 1, __ATOMIC_ACQ_REL);
+    }
+}
+
+struct WarmHelper { VkrContext *c; uint32_t n; int core; };
+
+/* the console's three cores; on a PC, the shader cache tool's (vkr_make_cache.c) */
+#if defined(__SWITCH__)
+#define WARM_MAX 3
+#else
+#define WARM_MAX 64
+#endif
+
+static void *warm_helper(void *arg)
+{
+    struct WarmHelper *h = (struct WarmHelper *)arg;
+    t_warm = 1;
+#if defined(__SWITCH__)
+    {
+        extern void xbox_switch_thread_core(int ideal);      /* win32_compat.c */
+        extern void xbox_nx_thread_name(const char *name);
+        xbox_switch_thread_core(h->core);
+        svcSetThreadPriority(0xFFFF8000u, 0x3F);
+        xbox_nx_thread_name("VKWARM");
+    }
+#endif
+    warm_work(h->c, h->n);
+    return NULL;
+}
+
 static void *pcache_warm(void *arg)
 {
     VkrContext *c = (VkrContext *)arg;
-    uint32_t i, n, hit = 0, built = 0, failed = 0, slow = 0;
+    uint32_t n, hit, built, failed, slow;
     double t0 = vkr_now_ms();
+    pthread_t th[WARM_MAX - 1];
+    struct WarmHelper hp[WARM_MAX - 1];
+    int nth = 0, want, k;
     t_warm = 1;
 #if defined(__SWITCH__)
     {
@@ -2003,45 +2140,24 @@ static void *pcache_warm(void *arg)
     n = s_mf_warm;
     pthread_mutex_unlock(&s_mf_lock);
     __atomic_store_n(&c->warm_n, n, __ATOMIC_RELEASE);
-    for (i = 0; i < n && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE); i++) {
-        uint32_t r[PCACHE_REC_WORDS], key[PCACHE_KEY_WORDS];
-        VkPipeline p;
-        __atomic_store_n(&c->warm_i, i, __ATOMIC_RELEASE);
-        pthread_mutex_lock(&s_mf_lock);
-        memcpy(r, s_mf[i], sizeof r);
-        pthread_mutex_unlock(&s_mf_lock);
-        mf_key(c, r, key);
-        {
-            /* Run 89, an empty cache on the console: all 908 came back as "in the cache" at 40 ms each
-             * and nothing was written. NVK compiles there whatever the flag says, so one that took as long
-             * as a compile counts for the save below. */
-            double t1 = vkr_now_ms();
-            p = create_pipeline_ex(c, key, 1);
-            if (p != VK_NULL_HANDLE && vkr_now_ms() - t1 > 5.0)
-                slow++;
-        }
-        if (p != VK_NULL_HANDLE)
-            hit++;
-        else {
-#if defined(__SWITCH__)
-            extern void xbox_nx_game_first(int on);          /* fb_present_nx.c, see pipe_worker */
-            xbox_nx_game_first(1);
-#endif
-            p = create_pipeline_ex(c, key, 0);
-#if defined(__SWITCH__)
-            xbox_nx_game_first(0);
-#endif
-            if (p == VK_NULL_HANDLE) {
-                failed++;
-                continue;
-            }
-            built++;
-            pcache_save(c, 0);          /* also with no compile thread yet */
-        }
-        vkDestroyPipeline(c->dev, p, NULL);
+    {   /* H2NX_WARM_THREADS=1..3 (WARM_MAX): how many on a first start (default 3) */
+        const char *e = getenv("H2NX_WARM_THREADS");
+        want = e && *e ? atoi(e) : 3;
+        if (want < 1) want = 1;
+        if (want > WARM_MAX) want = WARM_MAX;
+        if (!c->warm_cold) want = 1;    /* in play: one, below everything */
     }
-    fprintf(stderr, "[VKR] pipeline warm-up: %u listed, %u already in the cache (%u of them slowly), %u built, %u failed, in %.1f s\n",
-            n, hit, slow, built, failed, (vkr_now_ms() - t0) / 1000.0);
+    for (k = 0; k + 1 < want; k++) {
+        hp[nth].c = c; hp[nth].n = n; hp[nth].core = k;     /* cores 0 and 1; this one is on 2 */
+        if (pthread_create(&th[nth], NULL, warm_helper, &hp[nth]) == 0)
+            nth++;
+    }
+    warm_work(c, n);
+    for (k = 0; k < nth; k++)
+        pthread_join(th[k], NULL);
+    hit = c->warm_hit; built = c->warm_built; failed = c->warm_failed; slow = c->warm_slow;
+    fprintf(stderr, "[VKR] pipeline warm-up: %u listed, %u already in the cache (%u of them slowly), %u built, %u failed, in %.1f s, %d thread(s)\n",
+            n, hit, slow, built, failed, (vkr_now_ms() - t0) / 1000.0, nth + 1);
     if (slow && c->warm_cold && !__atomic_load_n(&c->warm_quit, __ATOMIC_ACQUIRE)) {
         /* (only on a first start: run 94's second start had 2 slow ones and wrote all 53 MB again, 5.5 s) */
         /* Run 92: those went into the cache itself, not a chunk, and the save found nothing new: the cache
@@ -3185,6 +3301,12 @@ void vkr_destroy(VkrContext *c)
         if (c->fs_tags[i]) vkDestroyShaderModule(c->dev, c->fs_tags[i], NULL);
     for (int i = 0; i < 2; i++)
         if (c->fs_sbump[i]) vkDestroyShaderModule(c->dev, c->fs_sbump[i], NULL);
+    if (c->fs_spec) {
+        for (uint32_t i = 0; i < SPEC_FRAG_N; i++)
+            if (c->fs_spec[i]) vkDestroyShaderModule(c->dev, c->fs_spec[i], NULL);
+        free(c->fs_spec);
+        c->fs_spec = NULL;
+    }
     if (c->sc_pipe) vkDestroyPipeline(c->dev, c->sc_pipe, NULL);
     if (c->sc_layout) vkDestroyPipelineLayout(c->dev, c->sc_layout, NULL);
     if (c->sc_dsl) vkDestroyDescriptorSetLayout(c->dev, c->sc_dsl, NULL);
