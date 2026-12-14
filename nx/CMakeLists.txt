@@ -65,6 +65,14 @@ option(H2NX_GUEST_REGS "Keep the game's x86 registers in CPU registers (Switch)"
 if(NINTENDO_SWITCH AND H2NX_GUEST_REGS)
     add_compile_definitions(XBOX_GUEST_REGS=1)
     add_compile_options("$<$<COMPILE_LANGUAGE:C>:-include${XBOXRECOMP_DIR}/src/kernel/xbox_guest_regs.h>")
+    # GCC's IPA-RA (which registers a function in the same file actually
+    # changes) loses assignments to these register variables around calls to
+    # such functions: in c_sound_effects::add_sends (sub_002B9450, a cold
+    # block calling recomp_cvt_si32.constprop.0) GCC 15.2 loaded the mix-bin
+    # count again but indexed the store with eax's old value, a float in
+    # decibels, and The Oracle crashed (issue 1). Without IPA-RA every call
+    # is taken to change any call-clobbered register, and the value is kept.
+    add_compile_options(-fno-ipa-ra)
     # The thread entry goes into the executable itself: in the kernel library
     # it came before the libraries that call it and was never linked.
     set(H2NX_GUEST_REGS_SOURCES "${XBOXRECOMP_DIR}/src/kernel/xbox_guest_regs.c")
@@ -235,7 +243,9 @@ endif()
 # The Switch: h2nx.nro for the Homebrew Menu, and h2nx.sym (addresses,
 # sizes and names) beside it for reading crash addresses.
 if(NINTENDO_SWITCH)
-    set(H2NX_VERSION "0.1.0" CACHE STRING "h2nx version on the Homebrew Menu")
+    # a plain variable, not a cache entry: a build folder from an earlier
+    # version would otherwise keep showing that version
+    set(H2NX_VERSION "1.0.1")
     nx_generate_nacp(h2nx.nacp
         NAME "h2nx"
         AUTHOR "h2nx contributors"
