@@ -29,7 +29,7 @@ namespace H2nxSetup
         public event Action<string> Status;               // short status line, same
         public Func<string, bool> Ask;                    // a yes/no question to the player
         Process running;
-        bool cancelled;
+        volatile bool cancelled;
         readonly Stopwatch clock = Stopwatch.StartNew();
 
         public bool Cancelled { get { return cancelled; } }
@@ -207,6 +207,7 @@ namespace H2nxSetup
         {
             Say("Checking Windows Subsystem for Linux");
             var state = CheckWsl();
+            if (cancelled) return;
             if (state == WslState.Missing)
             {
                 if (Ask != null && !Ask("h2nx Setup needs Windows Subsystem for Linux (WSL), a part of Windows. " +
@@ -228,7 +229,7 @@ namespace H2nxSetup
         {
             string list;
             Wsl(new[] { "-l", "-q" }, out list);
-            if (WslCommands.Exists(list, Distro)) return;
+            if (WslCommands.Exists(list, Distro) || cancelled) return;
             Say("Downloading Debian for the build (about 30 MB, first time only)");
             var tar = Path.Combine(Home, "debian.tar");
             using (var http = RootfsDownload.NewClient())
@@ -240,6 +241,11 @@ namespace H2nxSetup
                     throw new UserFacingException("Couldn't download Debian from Docker Hub. " +
                                                   "Check your internet connection and try again.");
                 }
+            }
+            if (cancelled)
+            {
+                try { File.Delete(tar); } catch (IOException) { }
+                return;
             }
             Say("Setting up the build's Linux (first time only)");
             var dir = Path.Combine(Home, "wsl");
@@ -292,7 +298,7 @@ namespace H2nxSetup
             }
             if (!finished && !cancelled)
                 throw new UserFacingException("The setup stopped unexpectedly. Show the log for details, " +
-                                              "or run it again: it carries on where it stopped.");
+                                              "or try again: the steps already done aren't repeated.");
         }
 
         void RunSetup(string[] args)
@@ -320,7 +326,7 @@ namespace H2nxSetup
             }
             if (!finished && !cancelled)
                 throw new UserFacingException("The setup stopped unexpectedly. Show the log for details, " +
-                                              "or run it again: it carries on where it stopped.");
+                                              "or try again: the steps already done aren't repeated.");
         }
 
         /// <summary>Stops the setup; running it again carries on.</summary>

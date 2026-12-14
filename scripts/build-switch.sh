@@ -10,8 +10,8 @@
 # exist (scripts/lift.sh). The build holds code translated from your copy of
 # the game: keep it to yourself.
 #
-#   SWITCH_JOBS=8   compile fewer files at once (each generated file takes a
-#                   few GB of memory at -O2)
+#   SWITCH_JOBS=8   compile fewer files at once (a generated file takes up to
+#                   about 0.75 GB of memory)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build-switch"

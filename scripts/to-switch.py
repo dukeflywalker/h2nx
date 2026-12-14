@@ -99,6 +99,11 @@ class DirTarget:
         pass
 
 
+# What a server answers about a file that isn't there: 550 from most (Sphaira's
+# ftpsrv), 450 from ftpd. Taking either for "not there" only ever copies more.
+NOT_THERE = (ftplib.error_perm, ftplib.error_temp)
+
+
 class FtpTarget:
     """An FTP server on the Switch (Sphaira, ftpd), anonymous, passive."""
 
@@ -123,7 +128,7 @@ class FtpTarget:
     def exists_size(self, rel):
         try:
             return self._c().size("/" + rel)
-        except ftplib.error_perm:
+        except NOT_THERE:
             return None
 
     def makedirs(self, rel):
@@ -132,7 +137,7 @@ class FtpTarget:
             path += "/" + part
             try:
                 self._c().mkd(path)
-            except ftplib.error_perm:
+            except NOT_THERE:
                 pass  # already there
 
     def put(self, local, rel, progress):
@@ -144,15 +149,18 @@ class FtpTarget:
         ftp = self._c()
         try:
             ftp.rename("/" + a, "/" + b)
-        except ftplib.error_perm:
-            ftp.delete("/" + b)  # servers that won't rename over a file
+        except NOT_THERE:
+            try:
+                ftp.delete("/" + b)  # servers that won't rename over a file
+            except NOT_THERE:
+                pass
             ftp.rename("/" + a, "/" + b)
 
     def read(self, rel):
         buf = io.BytesIO()
         try:
             self._c().retrbinary("RETR /" + rel, buf.write)
-        except ftplib.error_perm:
+        except NOT_THERE:
             return None
         return buf.getvalue()
 
@@ -163,7 +171,7 @@ class FtpTarget:
     def listdir(self, rel):
         try:
             return [n.rstrip("/").rsplit("/", 1)[-1] for n in self._c().nlst("/" + rel)]
-        except ftplib.error_perm:
+        except NOT_THERE:
             return []
 
     def delete(self, rel):
@@ -296,12 +304,16 @@ def main(argv):
         t = parse_target(argv[2])
         try:
             t.check()
+        except (OSError, EOFError) + ftplib.all_errors as e:
+            print("Can't reach the Switch at %s: %s" % (argv[2], e), file=sys.stderr)
+            t.close()
+            return 1
+        try:
             # the game's files copied before: the next copy is a small one
             if any(r.startswith("game/") for r in parse_manifest(t.read(MANIFEST))):
                 print("installed")
-        except (OSError, EOFError) + ftplib.all_errors as e:
-            print("Can't reach the Switch at %s: %s" % (argv[2], e), file=sys.stderr)
-            return 1
+        except Exception:
+            pass    # it was reached: that is all this decides
         finally:
             t.close()
         return 0

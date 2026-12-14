@@ -109,6 +109,48 @@ namespace H2nxSetup.Tests
         }
 
         [Fact]
+        public void ANumberThatStandsStillCountsDown()
+        {
+            // the translation: its number moves only between stages, and stands still inside them
+            var e = new Eta(8, false, true);
+            e.Plan(new[] { "lift" });
+            e.Start("lift", 0);
+            e.Percent(0, 0.1);
+            e.Percent(1, 0.2);
+            e.Percent(48, 112);
+            double after = 10 + 15 + 10;                 // the light steps that follow
+            double at112 = e.SecondsLeft(112) - after;
+            Assert.InRange(at112, 110, 130);             // 52% to go at 48% in 112 s
+            Assert.Equal(60, at112 - (e.SecondsLeft(172) - after), 0);      // a minute later: a minute less
+            Assert.InRange(e.SecondsLeft(400) - after, 2, 30);              // long past it: a little more, never zero
+        }
+
+        [Fact]
+        public void ThePaceIsFromTheFirstNumberNotFromZero()
+        {
+            // the tools with the packages already there: the number starts at 60
+            var e = new Eta(8, false, true);
+            e.Plan(new[] { "tools" });
+            e.Start("tools", 0);
+            e.Percent(60, 1);
+            e.Percent(90, 91);                           // 30% in 90 s: 10% more is 30 s
+            double after = 3 + 10 + 15 + 10;
+            Assert.InRange(e.SecondsLeft(91) - after, 28, 60);
+        }
+
+        [Fact]
+        public void TheCopyDoesNotFollowTheInternet()
+        {
+            var usual = new Eta(8, true, true);
+            var slow = new Eta(8, true, true);
+            foreach (var e in new[] { usual, slow }) { e.Plan(All); e.Start("tools", 0); }
+            usual.Start("update", 240);
+            slow.Start("update", 1200);                  // a slow connection: the tools took five times as long
+            // only the next download (15 s) is counted longer, not the copy to the Switch (600 s)
+            Assert.InRange(slow.SecondsLeft(1200) - usual.SecondsLeft(240), 30, 80);
+        }
+
+        [Fact]
         public void EarlyPercentIsOnlyPartlyTrusted()
         {
             var e = new Eta(8, false, true);
@@ -249,6 +291,17 @@ namespace H2nxSetup.Tests
             Assert.True(Looks.LikeSwitchCard(new[] { "Atmosphere", "bootloader" }));
             Assert.False(Looks.LikeSwitchCard(new[] { "DCIM", "Music", "switches" }));
             Assert.False(Looks.LikeSwitchCard(null));
+        }
+
+        [Fact]
+        public void HowSureOfASwitchCard()
+        {
+            // one folder named "switch" can be anything; two of a Switch's folders is its card
+            Assert.Equal(0, Looks.SwitchCardMarks(new[] { "DCIM", "Music" }));
+            Assert.Equal(1, Looks.SwitchCardMarks(new[] { "Switch", "Backups" }));
+            Assert.Equal(2, Looks.SwitchCardMarks(new[] { "Nintendo", "switch", "DCIM" }));
+            Assert.Equal(4, Looks.SwitchCardMarks(new[] { "NINTENDO", "switch", "atmosphere", "bootloader", "switch" }));
+            Assert.Equal(0, Looks.SwitchCardMarks(null));
         }
 
         static Stream Image(long magicAt, long length)

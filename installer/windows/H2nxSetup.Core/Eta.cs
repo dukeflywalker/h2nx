@@ -13,7 +13,9 @@ namespace H2nxSetup.Core
         public static readonly string[] Order =
             { "tools", "update", "disc", "lift", "effects", "switch", "shaders", "copy" };
 
-        enum Kind { Net, Disk, Cpu }
+        // what a step's speed depends on: the internet, this PC's disk, its
+        // processors, the way to the Switch. Steps of a kind correct each other.
+        enum Kind { Net, Disk, Cpu, Copy }
 
         class Step
         {
@@ -21,7 +23,8 @@ namespace H2nxSetup.Core
             public double Heavy, Light;      // seconds, with work to do and with none
             public bool Working = true;
             public double Started = -1, Finished = -1;
-            public int Percent = -1;
+            public int Percent = -1, FirstPercent = -1;
+            public double PercentAt = -1, FirstAt = -1;      // when the number last moved, and first came
             public double Nominal { get { return Working ? Heavy : Light; } }
         }
 
@@ -45,7 +48,7 @@ namespace H2nxSetup.Core
             steps[4] = new Step { Kind = Kind.Cpu, Heavy = 30 + 60 * many, Light = 0 };
             steps[5] = new Step { Kind = Kind.Cpu, Heavy = 20 + 280 * many, Light = 10 };
             steps[6] = new Step { Kind = Kind.Cpu, Heavy = 15, Light = 15 };
-            steps[7] = new Step { Kind = Kind.Net, Heavy = wifi ? 600 : 180, Light = wifi ? 25 : 10 };
+            steps[7] = new Step { Kind = Kind.Copy, Heavy = wifi ? 600 : 180, Light = wifi ? 25 : 10 };
             // until the build says its plan: everything the first time, later only what always runs
             for (int i = 0; i < steps.Length; i++)
                 steps[i].Working = firstTime || Order[i] == "shaders";
@@ -78,7 +81,8 @@ namespace H2nxSetup.Core
             if (current < 0) return;
             var s = steps[current];
             percent = Math.Max(0, Math.Min(100, percent));
-            if (percent > s.Percent) s.Percent = percent;
+            if (s.FirstAt < 0) { s.FirstAt = now; s.FirstPercent = percent; }
+            if (percent > s.Percent) { s.Percent = percent; s.PercentAt = now; }
         }
 
         /// <summary>All of it is done.</summary>
@@ -134,12 +138,30 @@ namespace H2nxSetup.Core
                 // without a percent: what the step should take, and once past that, a little more
                 double rest = Math.Max(whole - spent, Math.Max(0.08 * spent, 2));
                 if (s.Percent >= 100) rest = 1;
-                else if (s.Percent >= 2 && spent > 3)
+                else
                 {
-                    // with one: by its own pace, trusted more the further it is
-                    double pace = spent * (100 - s.Percent) / s.Percent;
-                    double trust = Math.Min(1, s.Percent / 40.0);
-                    rest = trust * pace + (1 - trust) * rest;
+                    // with one: by its own pace, from its first number to its newest
+                    // (some steps start partway), or from the step's start if it has
+                    // given only one. Trusted more the further it has come.
+                    double pace = -1, trust = 0;
+                    if (s.Percent > s.FirstPercent && s.PercentAt - s.FirstAt > 3)
+                    {
+                        pace = (100 - s.Percent) * (s.PercentAt - s.FirstAt) / (s.Percent - s.FirstPercent);
+                        trust = Math.Min(1, (s.Percent - s.FirstPercent) / 40.0);
+                    }
+                    else if (s.Percent == s.FirstPercent && s.Percent >= 2 && s.PercentAt - s.Started > 3)
+                    {
+                        pace = (100 - s.Percent) * (s.PercentAt - s.Started) / s.Percent;
+                        trust = Math.Min(1, s.Percent / 40.0);
+                    }
+                    if (pace >= 0)
+                    {
+                        // the number is as old as its last move: count down from there,
+                        // and once past it, a little more
+                        double since = now - s.PercentAt;
+                        pace = Math.Max(pace - since, Math.Max(0.08 * since, 2));
+                        rest = trust * pace + (1 - trust) * rest;
+                    }
                 }
                 left += rest;
             }

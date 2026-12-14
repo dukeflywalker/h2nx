@@ -29,6 +29,7 @@ have=$(dpkg-query -W -f='${Status}\n' "${pkgs[@]}" 2>/dev/null | grep -c "instal
 if [ "$have" -ne "${#pkgs[@]}" ]; then
     echo "Installing the build tools (Debian packages)"
     detail "Looking up the build tools"
+    dpkg --configure -a > /dev/null 2>&1 || true    # an install that was stopped halfway
     apt-get update -q
     if [ "$PROGRESS" = 1 ]; then
         # apt-get's own progress, on a pipe of its own (APT::Status-Fd)

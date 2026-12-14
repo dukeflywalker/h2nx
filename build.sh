@@ -34,7 +34,18 @@ die() { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
 # (scripts/progress.py reads them out of the tools' output)
 step() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then echo "@@step $1"; fi; }
 detail() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then echo "@@detail $*"; fi; }
-progress() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then python3 "$ROOT/scripts/progress.py" "$@"; else cat; fi; }
+# with_progress MODE LO HI TEXT COMMAND...: the command, its output read by
+# scripts/progress.py when the window is listening; untouched (still on the
+# terminal, with ninja's one-line progress) when it isn't
+with_progress() {
+    local mode="$1" lo="$2" hi="$3" text="$4"
+    shift 4
+    if [ "${H2NX_PROGRESS:-}" = 1 ]; then
+        "$@" 2>&1 | python3 "$ROOT/scripts/progress.py" "$mode" "$lo" "$hi" "$text"
+    else
+        "$@"
+    fi
+}
 # The copy from the disc says nothing as it goes: its progress is the size of
 # the folder it fills ($1, $2 MB when done). Stops with this script.
 WATCH=""
@@ -43,7 +54,7 @@ watch_size() {
     local mb pct last=-1 i=0
     while sleep 2 && kill -0 $$ 2>/dev/null && [ $i -lt 1800 ]; do
         i=$((i + 1))
-        mb=$(du -sm "$1" 2>/dev/null | cut -f1)
+        mb=$(du -sm "$1" 2>/dev/null | cut -f1 || true)    # not there yet: nothing copied
         pct=$(( ${mb:-0} * 100 / $2 ))
         if [ "$pct" -gt 99 ]; then pct=99; fi
         if [ "$pct" != "$last" ]; then
@@ -207,7 +218,7 @@ if [ "$(cat "$ROOT/build/lifted" 2>/dev/null)" != "$LIFT_ID" ]; then
     step lift
     say "Translating the game's code"
     mkdir -p "$ROOT/build"
-    PY="$PY" bash "$ROOT/scripts/lift.sh" game | progress lift 0 100
+    PY="$PY" with_progress lift 0 100 "$(nproc 2>/dev/null || echo 8)" bash "$ROOT/scripts/lift.sh" game
     echo "$LIFT_ID" > "$ROOT/build/lifted"
 fi
 
@@ -224,7 +235,7 @@ fi
 step switch
 say "Building for the Switch ($JOBS files at a time)"
 detail "Getting ready to compile"
-SWITCH_JOBS="$JOBS" bash "$ROOT/scripts/build-switch.sh" | progress ninja 0 100 "Compiled {} of {} files"
+SWITCH_JOBS="$JOBS" with_progress ninja 0 100 "Compiled {} of {} files" bash "$ROOT/scripts/build-switch.sh"
 git -C "$ROOT" rev-parse HEAD > "$ROOT/build/built-commit" 2>/dev/null || rm -f "$ROOT/build/built-commit"
 
 say "Putting it together"

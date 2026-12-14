@@ -22,10 +22,12 @@ spec.loader.exec_module(ts)
 class FakeFTP:
     """The ftplib.FTP methods to-switch.py uses, over a dict of path -> bytes."""
 
-    def __init__(self, files, fail_after=None):
+    def __init__(self, files, fail_after=None, missing=None):
         self.files = files            # shared between connections, like a card
         self.dirs = {"/"}
         self.fail_after = fail_after  # raise after this many bytes of one STOR
+        # what a file that isn't there gets: Sphaira answers 550, ftpd answers 450
+        self.missing = missing or (lambda: ftplib.error_perm("550 no such file"))
 
     def connect(self, host, port, timeout=None):
         self.host, self.port = host, port
@@ -50,7 +52,7 @@ class FakeFTP:
 
     def size(self, path):
         if path not in self.files:
-            raise ftplib.error_perm("550 no such file")
+            raise self.missing()
         return len(self.files[path])
 
     def storbinary(self, cmd, f, blocksize=8192, callback=None):
@@ -71,25 +73,28 @@ class FakeFTP:
     def retrbinary(self, cmd, callback):
         path = cmd[5:]
         if path not in self.files:
-            raise ftplib.error_perm("550 no such file")
+            raise self.missing()
         callback(self.files[path])
 
     def rename(self, a, b):
         if a not in self.files:
-            raise ftplib.error_perm("550")
+            raise self.missing()
         if b in self.files:
             raise ftplib.error_perm("550 exists")
         self.files[b] = self.files.pop(a)
 
     def delete(self, path):
         if path not in self.files:
-            raise ftplib.error_perm("550")
+            raise self.missing()
         del self.files[path]
 
     def nlst(self, path):
         # full paths, as some servers send them (to-switch takes the last part)
         pre = path.rstrip("/") + "/"
-        return sorted({pre + p[len(pre):].split("/")[0] for p in self.files if p.startswith(pre)})
+        found = sorted({pre + p[len(pre):].split("/")[0] for p in self.files if p.startswith(pre)})
+        if not found and self.missing().args[0].startswith("450"):
+            raise self.missing()
+        return found
 
 
 class DirCard:
@@ -154,6 +159,14 @@ class FtpCard:
 
     def cleanup(self):
         pass
+
+
+class FtpdCard(FtpCard):
+    """A server that answers 450 (try again later) for a file that isn't there, as ftpd does."""
+
+    def target(self, fail_after=None):
+        return ts.FtpTarget("192.168.0.123", 5000, ftp_factory=lambda: FakeFTP(
+            self.files, fail_after, missing=lambda: ftplib.error_temp("450 Failed to open file")))
 
 
 class CopyTests:
@@ -296,6 +309,10 @@ class FtpCopyTests(CopyTests, unittest.TestCase):
     Card = FtpCard
 
 
+class FtpdCopyTests(CopyTests, unittest.TestCase):
+    Card = FtpdCard
+
+
 class AddressTests(unittest.TestCase):
     def test_ftp_address_forms(self):
         for text in ("192.168.0.123:5000", "ftp://192.168.0.123:5000", "ftp://192.168.0.123",
@@ -309,6 +326,22 @@ class AddressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = ts.parse_target(d)
             self.assertIsInstance(t, ts.DirTarget)
+
+    def test_check_is_about_reaching_it_only(self):
+        # whatever goes wrong while looking for an earlier copy, the Switch was reached
+        class Odd:
+            def check(self): pass
+            def read(self, rel): raise ftplib.error_temp("421 too busy")
+            def close(self): pass
+        real = ts.parse_target
+        ts.parse_target = lambda text: Odd()
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = ts.main(["to-switch.py", "--check", "192.168.0.123:5000"])
+        finally:
+            ts.parse_target = real
+        self.assertEqual((code, out.getvalue()), (0, ""))
 
     def test_check_says_installed(self):
         def check(target):

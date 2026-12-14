@@ -12,10 +12,18 @@ namespace H2nxSetup.Core
         /// (in a card reader, or the Switch itself on a USB cable in Hekate's USB mode).</summary>
         public static bool LikeSwitchCard(IEnumerable<string> topNames)
         {
+            return SwitchCardMarks(topNames) > 0;
+        }
+
+        /// <summary>How many of a Switch card's folders are among these names. One
+        /// (a folder named "switch") can be anything; two is a Switch's card.</summary>
+        public static int SwitchCardMarks(IEnumerable<string> topNames)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var n in topNames ?? new string[0])
                 foreach (var known in new[] { "Nintendo", "switch", "atmosphere", "bootloader" })
-                    if (string.Equals(n, known, StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
+                    if (string.Equals(n, known, StringComparison.OrdinalIgnoreCase)) found.Add(known);
+            return found.Count;
         }
 
         // The same test as the build's (halo2-native-tu15/installer/tu15_install.py):

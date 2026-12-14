@@ -105,6 +105,7 @@ namespace H2nxSetup
         readonly Timer timer = new Timer { Interval = 500 };
         readonly Stopwatch clock = new Stopwatch();
 
+        TableLayoutPanel grid;      // everything in the window, top to bottom
         Installer installer;
         SwitchTarget target;
         Eta eta;
@@ -138,7 +139,7 @@ namespace H2nxSetup
             Font = SystemFonts.MessageBoxFont;
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
             bold = new Font(Font, FontStyle.Bold);
-            big = new Font(Font.FontFamily, Font.SizeInPoints * 1.6f);
+            big = new Font(Font.FontFamily, Font.SizeInPoints * 1.35f);
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -146,11 +147,11 @@ namespace H2nxSetup
             BackColor = SystemColors.Window;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(S(22), S(16), S(22), S(16));
+            Padding = new Padding(S(22), S(12), S(22), S(12));
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             int width = S(540), line = Font.Height;
-            var grid = new TableLayoutPanel
+            grid = new TableLayoutPanel
             {
                 ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
             };
@@ -158,7 +159,7 @@ namespace H2nxSetup
             Controls.Add(grid);
             Func<string, Label> heading = t => new Label
             {
-                Text = t, AutoSize = true, Font = bold, Margin = new Padding(0, S(12), 0, S(4)),
+                Text = t, AutoSize = true, Font = bold, Margin = new Padding(0, S(9), 0, S(3)),
             };
 
             grid.Controls.Add(new Label { Text = "Halo 2 for your Switch", AutoSize = true, Font = big, Margin = Padding.Empty });
@@ -195,22 +196,22 @@ namespace H2nxSetup
             }
             hint.AutoSize = true;
             hint.MaximumSize = new Size(width, 0);
-            hint.MinimumSize = new Size(0, line * 3 + 2);
+            hint.MinimumSize = new Size(0, line * 2 + 2);
             hint.ForeColor = Soft;
-            hint.Margin = new Padding(0, S(6), 0, 0);
+            hint.Margin = new Padding(0, S(4), 0, 0);
             grid.Controls.Add(hint);
 
             grid.Controls.Add(new Panel
             {
                 Height = 1, Width = width, Anchor = AnchorStyles.Left | AnchorStyles.Right,
-                BackColor = Color.FromArgb(218, 218, 218), Margin = new Padding(0, S(12), 0, S(10)),
+                BackColor = Color.FromArgb(218, 218, 218), Margin = new Padding(0, S(8), 0, S(6)),
             });
 
             var stepsTable = Row(new ColumnStyle(SizeType.Absolute, S(24)), Rest(), Fit());
             for (int i = 0; i < Steps.Length; i++)
             {
-                var pad = new Padding(0, S(2), 0, S(2));
-                stepIcons[i] = new StepIcon { Size = new Size(S(16), S(16)), Anchor = AnchorStyles.Left, Margin = new Padding(0, S(2), 0, S(2)) };
+                var pad = new Padding(0, S(1), 0, S(1));
+                stepIcons[i] = new StepIcon { Size = new Size(S(16), S(16)), Anchor = AnchorStyles.Left, Margin = pad };
                 stepLabels[i] = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = pad };
                 stepTimes[i] = new Label { AutoSize = true, Anchor = AnchorStyles.Right, Margin = pad, ForeColor = Soft };
                 stepsTable.Controls.Add(stepIcons[i], 0, i);
@@ -223,13 +224,13 @@ namespace H2nxSetup
             bar.Height = S(14);
             bar.Width = width;
             bar.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            bar.Margin = new Padding(0, S(12), 0, S(8));
+            bar.Margin = new Padding(0, S(8), 0, S(6));
             grid.Controls.Add(bar);
 
             var status = new TableLayoutPanel
             {
                 ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty,
-                Anchor = AnchorStyles.Left | AnchorStyles.Right, MinimumSize = new Size(width, line * 4 + S(6)),
+                Anchor = AnchorStyles.Left | AnchorStyles.Right, MinimumSize = new Size(width, line * 3 + S(5)),
             };
             status.ColumnStyles.Add(Rest());
             var statusRow = Row(Rest(), Fit());
@@ -255,7 +256,7 @@ namespace H2nxSetup
             grid.Controls.Add(status);
 
             var bottom = Row(Rest(), Fit());
-            bottom.Margin = new Padding(0, S(6), 0, 0);
+            bottom.Margin = new Padding(0, S(4), 0, 0);
             showLog.AutoSize = true;
             showLog.Anchor = AnchorStyles.Left;
             showLog.Margin = Padding.Empty;
@@ -274,9 +275,14 @@ namespace H2nxSetup
             drives.DropDown += (s, e) => FillDrives();
             // Each option sits in its own row, and Windows only links option buttons
             // that share a parent: so choosing one clears the other here.
-            sdRadio.CheckedChanged += (s, e) => { if (sdRadio.Checked) wifiRadio.Checked = false; ShowHint(); };
-            wifiRadio.CheckedChanged += (s, e) => { if (wifiRadio.Checked) sdRadio.Checked = false; ShowHint(); };
-            drives.SelectedIndexChanged += (s, e) => { if (drives.Focused) sdRadio.Checked = true; };
+            sdRadio.CheckedChanged += (s, e) => { if (sdRadio.Checked) wifiRadio.Checked = false; ShowHint(); if (idle) Idle(); };
+            wifiRadio.CheckedChanged += (s, e) => { if (wifiRadio.Checked) sdRadio.Checked = false; ShowHint(); if (idle) Idle(); };
+            drives.SelectionChangeCommitted += (s, e) =>
+            {
+                sdRadio.Checked = true;
+                var item = drives.SelectedItem as DriveItem;
+                if (item != null) wanted = item.Letter;
+            };
             address.TextChanged += (s, e) => { if (address.Focused) wifiRadio.Checked = true; };
             address.Enter += (s, e) => wifiRadio.Checked = true;
             action.Click += async (s, e) => await ActionPressed();
@@ -318,16 +324,18 @@ namespace H2nxSetup
         {
             public char Letter;
             public string Label;
-            public bool SwitchCard;
+            public bool SwitchCard, Removable;
             public override string ToString() { return Label; }
         }
 
+        char wanted;      // the drive the player picked: when it comes back, it is picked again
+
         /// <summary>The drives a Switch's SD card can be: removable ones (a card
-        /// reader, or the Switch on a USB cable in Hekate's USB mode), and any
-        /// other drive with a Switch's folders on it.</summary>
+        /// reader, or the Switch on a USB cable in Hekate's USB mode), and a
+        /// drive built into the PC only when it plainly is a Switch's card
+        /// (some card readers show their cards that way). Cards come first.</summary>
         void FillDrives()
         {
-            var keep = drives.SelectedItem as DriveItem;
             var system = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
             var found = new List<DriveItem>();
             foreach (var d in DriveInfo.GetDrives())
@@ -336,18 +344,20 @@ namespace H2nxSetup
                 {
                     if (d.DriveType != DriveType.Removable && d.DriveType != DriveType.Fixed) continue;
                     if (!d.IsReady || string.Equals(d.Name, system, StringComparison.OrdinalIgnoreCase)) continue;
-                    bool card = false;
-                    try { card = Looks.LikeSwitchCard(Directory.GetDirectories(d.Name).Select(Path.GetFileName)); }
+                    int marks = 0;
+                    try { marks = Looks.SwitchCardMarks(Directory.GetDirectories(d.Name).Select(Path.GetFileName)); }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
-                    if (d.DriveType != DriveType.Removable && !card) continue;
+                    bool removable = d.DriveType == DriveType.Removable, card = marks > 0;
+                    if (!removable && marks < 2) continue;
                     string label = d.Name.TrimEnd('\\') + "  " + (d.VolumeLabel.Length > 0 ? d.VolumeLabel + ", " : "") +
                                    Math.Max(1, d.TotalSize / 1000000000) + " GB" + (card ? "  (Switch SD card)" : "");
-                    found.Add(new DriveItem { Letter = d.Name[0], Label = label, SwitchCard = card });
+                    found.Add(new DriveItem { Letter = char.ToUpperInvariant(d.Name[0]), Label = label, SwitchCard = card, Removable = removable });
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+            found = found.OrderBy(i => i.Removable ? (i.SwitchCard ? 0 : 1) : 2).ThenBy(i => i.Letter).ToList();
             drives.Items.Clear();
             foreach (var f in found) drives.Items.Add(f);
             if (found.Count == 0)
@@ -356,8 +366,7 @@ namespace H2nxSetup
                 drives.SelectedIndex = 0;
                 return;
             }
-            drives.SelectedItem = (keep == null ? null : found.FirstOrDefault(i => i.Letter == keep.Letter))
-                                  ?? found.FirstOrDefault(i => i.SwitchCard) ?? found[0];
+            drives.SelectedItem = found.FirstOrDefault(i => i.Letter == wanted) ?? found[0];
         }
 
         const int WmDeviceChange = 0x0219;
@@ -373,8 +382,8 @@ namespace H2nxSetup
         void ShowHint()
         {
             hint.Text = wifiRadio.Checked
-                ? "Open the FTP screen of Sphaira or ftpd on your Switch and type the address it shows, like " +
-                  "192.168.0.123:5000. Slower than the card: the first copy takes about 10 minutes."
+                ? "Open the FTP screen of Sphaira or ftpd on your Switch and type its address, like " +
+                  "192.168.0.123:5000. The first copy takes about 10 minutes this way."
                 : "Put the Switch's SD card in this PC's card reader. Or use a USB cable: start the Switch in Hekate " +
                   "and pick Tools, USB Tools, SD Card.";
         }
@@ -390,7 +399,8 @@ namespace H2nxSetup
                 if (d.TryGetValue("address", out v)) address.Text = v;
                 if (d.TryGetValue("drive", out v) && v.Length > 0)
                 {
-                    var item = drives.Items.OfType<DriveItem>().FirstOrDefault(i => i.Letter == char.ToUpperInvariant(v[0]));
+                    wanted = char.ToUpperInvariant(v[0]);
+                    var item = drives.Items.OfType<DriveItem>().FirstOrDefault(i => i.Letter == wanted);
                     if (item != null) drives.SelectedItem = item;
                 }
                 if (d.TryGetValue("target", out v) && v == "wifi") wifiRadio.Checked = true;
@@ -534,18 +544,32 @@ namespace H2nxSetup
 
         // ---- start, stop, the end -------------------------------------------------
 
+        bool idle;        // the line under the bar is the "Ready" one
+
         void Idle()
         {
+            idle = true;
             headline.ForeColor = Ink;
-            headline.Text = Installer.BuiltBefore
-                ? "Ready. An update takes a few minutes."
-                : "Ready. The first install takes 20 to 40 minutes.";
+            if (Installer.BuiltBefore)
+            {
+                headline.Text = "Ready. An update takes a few minutes.";
+                detail.Text = "";
+            }
+            else
+            {
+                // the same estimate the install starts with, for this PC
+                var guess = new Eta(Installer.Jobs(), wifiRadio.Checked, true);
+                guess.Start("tools", 0);
+                int minutes = Math.Max(10, (int)Math.Round(guess.SecondsLeft(0) / 300.0) * 5);
+                headline.Text = "Ready. The first install takes about " + minutes + " minutes on this PC.";
+                detail.Text = "You can leave it running: it tells you when it's done.";
+            }
             percentLabel.Text = "";
-            detail.Text = Installer.BuiltBefore ? "" : "You can leave it running: it tells you when it's done.";
         }
 
         void Problem(string text)
         {
+            idle = false;
             headline.ForeColor = Bad;
             headline.Text = text;
             percentLabel.Text = "";
@@ -561,7 +585,12 @@ namespace H2nxSetup
 
         async Task ActionPressed()
         {
-            if (busy) { AskToStop(); return; }
+            if (busy)
+            {
+                if (clock.ElapsedMilliseconds < 800) return;      // the second click of a double click on Install
+                await StopPressed();
+                return;
+            }
             if (outcome == Outcome.Done) { Close(); return; }
 
             string disc = discBox.Text.Trim().Trim('"');
@@ -570,11 +599,22 @@ namespace H2nxSetup
                 if (disc.Length == 0) throw new UserFacingException("Pick your Halo 2 disc image first (Browse).");
                 if (!File.Exists(disc)) throw new UserFacingException("That disc image isn't there. Pick it again with Browse.");
                 PathMap.ToWsl(disc);
+                // the build's Linux sees this PC's own drives, not USB sticks, cards or network drives
+                var root = Path.GetPathRoot(Path.GetFullPath(disc));
+                var kind = new DriveInfo(root).DriveType;
+                if (kind == DriveType.Removable || kind == DriveType.Network || kind == DriveType.CDRom)
+                    throw new UserFacingException("Your disc image is on a USB stick, a card or a network drive (" + root.TrimEnd('\\') +
+                                                  "). Copy it to this PC first, for example to Downloads, then pick it again.");
                 target = ReadTarget();
             }
             catch (UserFacingException e)
             {
                 Problem(e.Message);
+                return;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+                Problem("Couldn't look at that file or drive: " + e.Message);
                 return;
             }
             bool xbox = true;
@@ -586,6 +626,7 @@ namespace H2nxSetup
                 return;
 
             outcome = Outcome.None;
+            idle = false;
             SetBusy(true);
             action.Enabled = false;
             headline.ForeColor = Ink;
@@ -630,11 +671,12 @@ namespace H2nxSetup
                 if (outcome == Outcome.None)
                 {
                     if (installer.Cancelled) Stopped();
-                    else Fail("The setup stopped unexpectedly. Show the log for details, or try again: it carries on where it stopped.");
+                    else Fail("The setup stopped unexpectedly. Show the log for details, or try again: the steps already done aren't repeated.");
                 }
             }
             catch (RestartNeeded e)
             {
+                if (IsDisposed) return;
                 timer.Stop();
                 headline.Text = e.Message;
                 percentLabel.Text = detail.Text = "";
@@ -650,9 +692,12 @@ namespace H2nxSetup
             }
             finally
             {
-                timer.Stop();
-                SetBusy(false);
-                action.Enabled = true;
+                if (!IsDisposed)      // not when the window was closed meanwhile
+                {
+                    timer.Stop();
+                    SetBusy(false);
+                    action.Enabled = true;
+                }
             }
         }
 
@@ -664,6 +709,7 @@ namespace H2nxSetup
 
         void Finish()
         {
+            if (IsDisposed) return;
             timer.Stop();
             eta.Done(Now);
             for (int i = 0; i < Steps.Length; i++)
@@ -676,10 +722,11 @@ namespace H2nxSetup
             bar.Value = bar.Maximum;
             percentLabel.Text = "100%";
             headline.ForeColor = Good;
-            headline.Text = target.Kind == SwitchTargetKind.SdCard
-                ? "Done. Eject the drive in Windows, then start h2nx from the Homebrew Menu on your Switch."
-                : "Done. Start h2nx from the Homebrew Menu on your Switch.";
-            detail.Text = "It took " + EtaText.Took(Now) + "." + (note != null ? " " + note : "");
+            headline.Text = "Done. Start h2nx from the Homebrew Menu on your Switch.";
+            // two lines at most, so the window keeps its height
+            detail.Text = ((note == null ? "It took " + EtaText.Took(Now) + "." : "") +
+                           (target.Kind == SwitchTargetKind.SdCard ? " Eject the card in Windows before you take it out." : "") +
+                           (note != null ? " " + note : "")).Trim();
             Text = "h2nx Setup";
             action.Text = "Close";
             Taskbar.Set(Handle, Taskbar.None, 0);
@@ -689,7 +736,7 @@ namespace H2nxSetup
 
         void Fail(string text)
         {
-            if (outcome != Outcome.None) return;
+            if (outcome != Outcome.None || IsDisposed) return;
             timer.Stop();
             outcome = Outcome.Failed;
             if (current >= 0) Show(current, Mark.Failed, EtaText.Took(eta.StepSeconds(Steps[current][0], Now)));
@@ -701,33 +748,57 @@ namespace H2nxSetup
 
         void Stopped()
         {
+            if (IsDisposed) return;
             timer.Stop();
             if (current >= 0) Show(current, Mark.Waiting, null);
             current = -1;
             headline.ForeColor = Ink;
-            headline.Text = "Stopped. Press Install to carry on where it stopped.";
-            percentLabel.Text = detail.Text = "";
+            headline.Text = "Stopped.";
+            percentLabel.Text = "";
+            detail.Text = "Press Install to go on: the steps already done aren't repeated.";
             Text = "h2nx Setup";
             Taskbar.Set(Handle, Taskbar.None, 0);
         }
 
-        bool AskToStop()
+        bool ConfirmStop()
         {
-            if (MessageBox.Show(this, "Stop the setup? You can start it again later: it carries on where it stopped.",
-                    "h2nx Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                return false;
-            if (busy && installer != null)
-            {
-                action.Enabled = false;
-                detail.Text = "Stopping";
-                installer.Cancel();
-            }
-            return true;
+            return MessageBox.Show(this, "Stop the setup? You can start it again later: the steps already done aren't repeated.",
+                    "h2nx Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        async Task StopPressed()
+        {
+            if (!ConfirmStop() || !busy || installer == null) return;      // it may have ended while the question was up
+            action.Enabled = false;
+            detail.Text = "Stopping";
+            var run = installer;
+            await Task.Run(() => run.Cancel());      // stopping the build's Linux can take a few seconds
         }
 
         void OnClosing(object sender, FormClosingEventArgs e)
         {
-            if (busy && installer != null && !AskToStop()) e.Cancel = true;
+            if (!busy || installer == null) return;
+            if (!ConfirmStop()) { e.Cancel = true; return; }
+            if (!busy || installer == null) return;
+            Hide();
+            installer.Cancel();      // before the window goes: the build must not be left running
+        }
+
+        // On a screen too short for the whole window, it gets a scroll bar
+        // instead of a button that can't be reached.
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            var area = Screen.FromControl(this).WorkingArea;
+            if (Height <= area.Height) return;
+            int width = Width;
+            AutoSize = false;
+            grid.Dock = DockStyle.None;
+            grid.Location = new Point(Padding.Left, Padding.Top);
+            AutoScrollMargin = new Size(0, Padding.Bottom);
+            AutoScroll = true;
+            Size = new Size(width + SystemInformation.VerticalScrollBarWidth, area.Height);
+            Location = new Point(Math.Max(area.Left, area.Left + (area.Width - Width) / 2), area.Top);
         }
     }
 }

@@ -29,7 +29,9 @@ tail -1 /tmp/one.log | grep -qx "@@done" || { echo "FAIL: first run did not fini
 [ ! -e /root/h2nx/marker ] || { echo "FAIL: main, not the release, was checked out"; exit 1; }
 [ -f /t/sd/switch/h2nx/h2nx.nro ] || { echo "FAIL: nothing copied"; exit 1; }
 git -C /t/repo tag v1.0
-bash /b.sh --disc /t/disc.iso --to /t/sd > /tmp/two.log 2>&1 || { echo "FAIL: second run"; tail -20 /tmp/two.log; exit 1; }
+# as after Stop in the middle of a checkout: git leaves its lock behind
+touch /root/h2nx/.git/index.lock
+bash /b.sh --disc /t/disc.iso --to /t/sd > /tmp/two.log 2>&1 || { echo "FAIL: second run (after a stopped checkout)"; tail -20 /tmp/two.log; exit 1; }
 [ "$(git -C /root/h2nx describe --tags --exact-match)" = v1.0 ] || { echo "FAIL: not updated to v1.0"; exit 1; }
 grep -q "^Setting up" /tmp/two.log && { echo "FAIL: second run installed packages again"; exit 1; }
 echo "PASS: v0.9 then v1.0, copied to the SD card"'

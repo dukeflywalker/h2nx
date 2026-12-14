@@ -152,5 +152,5 @@ fi
 # ---- onto the Switch ------------------------------------------------------
 step copy
 python3 "$ROOT/scripts/to-switch.py" "$OUT" "$TO" ||
-    fail copy "The copy to your Switch stopped. The game is built and kept on this PC, so nothing is lost. Check the SD card, or that the FTP screen is still open on your Switch, and press Install again: it carries on where it stopped."
+    fail copy "The copy to your Switch stopped. The game is built and kept on this PC, so nothing is lost. Check the SD card, or that the FTP screen is still open on your Switch, and try again: only the files not yet copied are sent."
 echo "@@done"
