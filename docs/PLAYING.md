@@ -5,7 +5,9 @@
 1. **Hold R while opening any game** on your Switch, and keep holding until the Homebrew Menu opens. Don't open it from the Album: that doesn't give the game enough memory.
 2. Start **h2nx**.
 
-**The very first time**, you'll see a "Preparing graphics" screen while your Switch gets the game's graphics ready. This can take 15 to 25 minutes. Plug the Switch in, leave it running, and don't close the game. It happens once. After that, the game starts straight away and plays without shader stutter.
+**The first start takes seconds**, because the game's graphics were prepared on your computer while it was made.
+
+If the setup or the build said it couldn't prepare them, you'll see a "Preparing graphics" screen the very first time instead, while your Switch gets them ready. This can take 15 to 25 minutes. Plug the Switch in, leave it running, and don't close the game. It happens once. After that, the game starts straight away and plays without shader stutter.
 
 ## Controls
 
