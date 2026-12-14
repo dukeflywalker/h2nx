@@ -25,10 +25,12 @@ again() {   # a command, tried up to four times: home connections drop now and t
 
 echo "@@step tools"
 if ! command -v git > /dev/null || ! command -v curl > /dev/null || ! command -v python3 > /dev/null; then
+    echo "@@detail Getting the first tools"
     again apt-get update -q && again apt-get install -y -q --no-install-recommends git curl ca-certificates python3 ||
         fail network "Couldn't install the first tools. Check your internet connection and try again."
 fi
 
+echo "@@detail Getting the newest h2nx from GitHub"
 tags="$(again git ls-remote --tags --refs "$REPO" 'v*')" ||
     fail network "Couldn't reach h2nx on GitHub ($REPO). Check your internet connection and try again."
 tag="$(printf '%s\n' "$tags" | sed -n 's#.*refs/tags/##p' | sort -V | tail -1)"

@@ -23,11 +23,15 @@ check "no PC driver: exit 2, nothing written" 2 $?
 
 # A PC copy for another driver build than the Switch build's.
 mkdir -p "$T/pc/lib" "$T/pc/share/vulkan/icd.d" "$T/sdk/lib" "$T/sw/vk/vkr_gen"
-touch "$T/pc/lib/libvulkan_nouveau.so" "$T/pc/share/vulkan/icd.d/nvk-pc.json"
+touch "$T/pc/lib/libvulkan_nouveau.so" "$T/pc/share/vulkan/icd.d/nvk-pc.json" "$T/sw/vk/vkr_gen/pipe_list_gen.h"
 printf 'Commit:  1111111111111111111111111111111111111111\n' > "$T/pc/SOURCE"
 printf 'built from 2222222222222222222222222222222222222222\n' > "$T/sdk/lib/libvulkan.a"
 NVK_PC="$T/pc" NVK_SDK="$T/sdk" H2NX_SWITCH_BUILD="$T/sw" bash "$S" "$T/out2" >/dev/null 2>&1
 check "other driver build: exit 3" 3 $?
+
+# No Switch build to take the shaders from.
+NVK_PC="$T/pc" NVK_SDK="$T/sdk" H2NX_SWITCH_BUILD="$T/none" bash "$S" "$T/out4" >/dev/null 2>&1
+check "no Switch build: exit 2" 2 $?
 
 # The real thing.
 SW="${H2NX_SWITCH_BUILD:-$ROOT/build-switch}"

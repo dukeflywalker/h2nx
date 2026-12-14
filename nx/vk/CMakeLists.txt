@@ -57,6 +57,24 @@ else()
         "(Debian/Ubuntu: glslc, Arch: shaderc).")
 endif()
 
+# h2nx: VKR_GEN_FROM=<another build's vkr_gen folder> builds only vkr and
+# vkr_make_cache, with that build's shaders as they are. scripts/
+# make-shader-cache.sh gives the Switch build's: the cache is then made from
+# exactly the shaders in the .nro, and they are not compiled a second time.
+set(VKR_GEN_FROM "" CACHE PATH "use the generated shaders of another build (its vkr_gen folder)")
+if(VKR_GEN_FROM AND NOT NINTENDO_SWITCH)
+    if(NOT EXISTS "${VKR_GEN_FROM}/pipe_list_gen.h")
+        message(FATAL_ERROR "VKR_GEN_FROM=${VKR_GEN_FROM} has no generated shaders")
+    endif()
+    add_library(vkr STATIC vkr.c)
+    target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN_FROM}")
+    target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
+    add_executable(vkr_make_cache vkr_make_cache.c)
+    target_link_libraries(vkr_make_cache PRIVATE vkr)
+    target_sources(vkr_make_cache PRIVATE ../log.c)
+    return()
+endif()
+
 set(VKR_GEN "${CMAKE_CURRENT_BINARY_DIR}/vkr_gen")
 file(MAKE_DIRECTORY "${VKR_GEN}")
 

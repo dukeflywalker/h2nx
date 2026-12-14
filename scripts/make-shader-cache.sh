@@ -4,16 +4,16 @@
 #
 #   bash scripts/make-shader-cache.sh OUT_FOLDER
 #
-# Builds nx/vk's vkr_make_cache for this PC (into build/host-vk), checks its
-# shaders are byte for byte the Switch build's (build-switch/vk/vkr_gen), runs
+# Builds nx/vk's vkr_make_cache for this PC (into build/host-vk) with the
+# Switch build's own compiled shaders (build-switch/vk/vkr_gen), runs
 # it on the PC copy of the Switch's graphics driver (NVK_PC, default
 # build/nvk-pc, which it gets first with scripts/get-nvk-pc.sh;
 # tools/shadercache/build-nvk-pc.sh makes it), and writes
 # OUT_FOLDER/vk_pipeline.cache and vk_pipeline.cache.id: the files the console
 # would have after its own first start. Prints @@percent lines as it goes.
 #
-# Exit: 0 written, 2 something it needs is missing, 3 the driver or the
-# shaders differ from the Switch build's, 1 anything else.
+# Exit: 0 written, 2 something it needs is missing, 3 the driver differs
+# from the Switch build's, 1 anything else.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,7 +29,7 @@ if [ -z "$NVK_PC_GIVEN" ]; then
 fi
 [ -f "$NVK_PC/lib/libvulkan_nouveau.so" ] && [ -f "$NVK_PC/share/vulkan/icd.d/nvk-pc.json" ] ||
     { echo "make-shader-cache: no PC copy of the Switch's driver in $NVK_PC" >&2; exit 2; }
-[ -d "$SW/vk/vkr_gen" ] || { echo "make-shader-cache: no Switch build in $SW" >&2; exit 2; }
+[ -f "$SW/vk/vkr_gen/pipe_list_gen.h" ] || { echo "make-shader-cache: no Switch build in $SW" >&2; exit 2; }
 mkdir -p "$OUT"
 
 # The console only takes a cache made by the same build of its driver (the
@@ -40,21 +40,11 @@ commit="$(sed -n 's/^Commit: *//p' "$NVK_PC/SOURCE" 2>/dev/null | head -1)"
 grep -qaF "$commit" "$SDK/lib/libvulkan.a" 2>/dev/null ||
     { echo "make-shader-cache: the Switch build's driver ($SDK) isn't commit $commit, the PC copy's" >&2; exit 3; }
 
+# The cache is for the shaders it was made with: the tool is built with the
+# Switch build's own, so they are the .nro's (and aren't compiled twice).
 echo "make-shader-cache: building the tool" >&2
-cmake -S "$ROOT/nx/vk" -B "$HB" -G Ninja -DCMAKE_BUILD_TYPE=Release >&2
+cmake -S "$ROOT/nx/vk" -B "$HB" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVKR_GEN_FROM="$SW/vk/vkr_gen" >&2
 ninja -C "$HB" vkr_make_cache >&2
-
-# The cache is for the shaders it was made with: the same as the .nro's, or
-# the console would throw it away (and with it, the time it saves).
-n=0
-for f in "$SW"/vk/vkr_gen/*.spv "$SW"/vk/vkr_gen/*_gen.h; do
-    [ -e "$f" ] || continue
-    cmp -s "$f" "$HB/vkr_gen/$(basename "$f")" ||
-        { echo "make-shader-cache: $(basename "$f") differs from the Switch build's" >&2; exit 3; }
-    n=$((n + 1))
-done
-[ "$n" -gt 0 ] || { echo "make-shader-cache: no shaders in $SW/vk/vkr_gen" >&2; exit 2; }
-echo "make-shader-cache: $n shader files are the Switch build's" >&2
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT

@@ -35,6 +35,9 @@ ACCEPT = ", ".join([
 ])
 
 
+on_bytes = None   # set by --progress: called with the size of each piece http_fetch reads
+
+
 def http_fetch(url, headers=None):
     req = urllib.request.Request(url, headers={"User-Agent": "h2nx-setup"})
     for k, v in (headers or {}).items():
@@ -42,7 +45,13 @@ def http_fetch(url, headers=None):
         # whose signed URLs refuse a second Authorization.
         req.add_unredirected_header(k, v)
     with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
+        if on_bytes is None:
+            return r.read()
+        parts = []
+        for chunk in iter(lambda: r.read(1 << 18), b""):
+            parts.append(chunk)
+            on_bytes(len(chunk))
+        return b"".join(parts)
 
 
 WAITS = (2, 5, 15)   # seconds between tries: home connections drop now and then
@@ -201,31 +210,76 @@ def digest(ref, fetch=http_fetch, sleep=time.sleep):
     return _manifest(ref, fetch, sleep)[3]
 
 
-def extract(ref, folder, dest, fetch=http_fetch, sleep=time.sleep):
-    """Unpack `folder` of image `ref` under `dest`; returns the manifest digest."""
+def extract(ref, folder, dest, fetch=http_fetch, sleep=time.sleep, progress=None):
+    """Unpack `folder` of image `ref` under `dest`; returns the manifest digest.
+    progress(done, total), if given, is called with the layers' bytes so far."""
+    global on_bytes
     base, headers, doc, digest = _manifest(ref, fetch, sleep)
+    total = sum(int(d.get("size", 0)) for d in doc["layers"])
+    before = 0
     for desc in doc["layers"]:
         if "zstd" in desc.get("mediaType", ""):
             raise ValueError("zstd layers are not supported: " + desc["digest"])
+        got = [0]
+
+        def count(n):
+            got[0] += n
+            progress(before + got[0], total)
 
         def get_blob():
+            got[0] = 0      # a layer tried again starts again
             b = fetch("%s/blobs/%s" % (base, desc["digest"]), headers)
             _check(b, desc["digest"], "layer")
             return b
-        blob = _retry(get_blob, sleep)
+        on_bytes = count if progress else None
+        try:
+            blob = _retry(get_blob, sleep)
+        finally:
+            on_bytes = None
+        before += int(desc.get("size", 0))
+        if progress:
+            progress(before, total)
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tar:
             apply_layer(tar, folder, dest)
         del blob
     return digest
 
 
+def percent_lines(lo, hi, out=sys.stderr):
+    """A progress(done, total) that prints the setup's "@@percent"/"@@detail"
+    lines (scripts/setup-run.sh), LO to HI percent of the step."""
+    last = [-1, -1]
+
+    def progress(done, total):
+        if total <= 0:
+            return
+        pct = int(lo + (hi - lo) * min(done, total) / total)
+        mb = done // (1 << 20)
+        if pct != last[0]:
+            last[0] = pct
+            print("@@percent %d" % pct, file=out, flush=True)
+        if mb // 10 != last[1]:
+            last[1] = mb // 10
+            print("@@detail Downloading the Switch compiler: %d of %d MB" % (mb, total // (1 << 20)),
+                  file=out, flush=True)
+    return progress
+
+
 def main(argv):
+    progress = None
+    if len(argv) > 3 and argv[1] == "--progress":      # --progress LO HI: see percent_lines
+        try:
+            progress = percent_lines(float(argv[2]), float(argv[3]))
+        except ValueError:
+            argv = []
+        argv = argv[:1] + argv[4:]
     if len(argv) == 3 and argv[1] == "--digest":
         work = lambda: digest(argv[2])
     elif len(argv) == 4:
-        work = lambda: extract(argv[1], argv[2], argv[3])
+        work = lambda: extract(argv[1], argv[2], argv[3], progress=progress)
     else:
-        print("usage: oci_extract.py <image> <folder> <dest root> | --digest <image>", file=sys.stderr)
+        print("usage: oci_extract.py [--progress LO HI] <image> <folder> <dest root> | --digest <image>",
+              file=sys.stderr)
         return 2
     try:
         print(work())

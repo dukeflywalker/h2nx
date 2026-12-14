@@ -157,6 +157,42 @@ class OciExtractTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.path("opt", "devkitpro", "a")))
         self.assertEqual(digest, reg.mdigest)
 
+    def test_progress_counts_bytes(self):
+        a, b = layer([("opt/devkitpro/a", "file", "x" * 5000)]), layer([("opt/devkitpro/b", "file", "y")])
+        reg = FakeRegistry([a, b])
+        seen = []
+        oci_extract.extract("docker.io/devkitpro/devkita64:latest", "/opt/devkitpro", self.dest,
+                            fetch=reg, sleep=lambda s: None, progress=lambda done, total: seen.append((done, total)))
+        self.assertEqual(seen, [(len(a), len(a) + len(b)), (len(a) + len(b), len(a) + len(b))])
+        self.assertIsNone(oci_extract.on_bytes)
+
+    def test_http_fetch_reports_pieces(self):
+        p = self.path("blob")
+        with open(p, "wb") as f:
+            f.write(b"z" * 700000)
+        got = []
+        oci_extract.on_bytes = got.append
+        try:
+            data = oci_extract.http_fetch("file://" + p)
+        finally:
+            oci_extract.on_bytes = None
+        self.assertEqual(len(data), 700000)
+        self.assertEqual(sum(got), 700000)
+        self.assertGreater(len(got), 1)
+
+    def test_percent_lines(self):
+        out = io.StringIO()
+        progress = oci_extract.percent_lines(60, 100, out)
+        progress(0, 400 << 20)
+        progress(100 << 20, 400 << 20)
+        progress(101 << 20, 400 << 20)       # the same percent and ten MB: nothing new
+        progress(400 << 20, 400 << 20)
+        progress(5, 0)                       # no sizes in the manifest: nothing, and no error
+        self.assertEqual(out.getvalue().splitlines(), [
+            "@@percent 60", "@@detail Downloading the Switch compiler: 0 of 400 MB",
+            "@@percent 70", "@@detail Downloading the Switch compiler: 100 of 400 MB",
+            "@@percent 100", "@@detail Downloading the Switch compiler: 400 of 400 MB"])
+
     def test_digest_only(self):
         reg = FakeRegistry([layer([("opt/devkitpro/a", "file", "x")])])
         self.assertEqual(oci_extract.digest("docker.io/devkitpro/devkita64:latest", fetch=reg), reg.mdigest)

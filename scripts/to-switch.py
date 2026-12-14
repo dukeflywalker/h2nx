@@ -10,9 +10,11 @@ nowhere else; nothing already in that folder that the build didn't make
 Only changed files are copied: switch/h2nx/.h2nx-copied records what was
 copied (path, size, SHA-1). Each file is written as NAME.part and renamed
 when complete, so a copy that stops halfway never leaves a broken file in
-place; running again carries on. Prints "@@percent N" lines for the setup.
+place; running again carries on. Prints "@@percent N" and "@@detail TEXT"
+lines for the setup.
 
-    to-switch.py --check TARGET    exit 0 if TARGET can be reached
+    to-switch.py --check TARGET    exit 0 if TARGET can be reached; prints
+                                   "installed" if h2nx's game files are there
 
 Exit codes: 0 done, 1 TARGET can't be reached, 5 the copy stopped.
 Standard library only.
@@ -220,6 +222,13 @@ def format_manifest(done):
     return "".join("%s %d %s\n" % (h, size, rel) for rel, (size, h) in sorted(done.items())).encode()
 
 
+def amount(done, total):
+    """"2.1 of 4.5 GB", or in MB for a small copy."""
+    if total >= 1e9:
+        return "%.1f of %.1f GB" % (done / 1e9, total / 1e9)
+    return "%d of %d MB" % (done // 1000000, max(1, round(total / 1e6)))
+
+
 def plan(src_files, done, target):
     """The files to copy: new or changed since the last copy, or missing on the card.
     The game's files come first and h2nx.nro last, so a new .nro only appears
@@ -254,6 +263,7 @@ def copy(src, target):
             if pct != sent[1]:
                 sent[1] = pct
                 print("@@percent %d" % pct, flush=True)
+                print("@@detail Copied %s" % amount(sent[0], total), flush=True)
 
         made = set()
         for rel in todo:
@@ -286,6 +296,9 @@ def main(argv):
         t = parse_target(argv[2])
         try:
             t.check()
+            # the game's files copied before: the next copy is a small one
+            if any(r.startswith("game/") for r in parse_manifest(t.read(MANIFEST))):
+                print("installed")
         except (OSError, EOFError) + ftplib.all_errors as e:
             print("Can't reach the Switch at %s: %s" % (argv[2], e), file=sys.stderr)
             return 1

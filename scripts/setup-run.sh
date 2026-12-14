@@ -9,8 +9,11 @@
 #   --sd   a Windows drive letter: the SD card in this PC's card reader
 #
 # Prints the lines the setup's window reads; everything else is log text:
+#   @@plan STEP ...     the steps with real work this time (the rest is done
+#                       already, or takes seconds)
 #   @@step tools|update|disc|lift|effects|switch|shaders|copy
-#   @@percent N         while preparing the graphics and copying to the Switch
+#   @@percent N         how far the step is
+#   @@detail TEXT       what the step is doing, in a few words
 #   @@note TEXT         something to tell the player at the end
 #   @@error CODE TEXT   CODE is space, disc, network, build or copy
 #   @@done
@@ -49,7 +52,7 @@ if [ -n "$SD" ]; then
     TO="$MNT"
 fi
 [ -n "$TO" ] || fail copy "Say where your Switch is: an SD card or a Wi-Fi address."
-if ! python3 "$ROOT/scripts/to-switch.py" --check "$TO"; then
+if ! on_switch="$(python3 "$ROOT/scripts/to-switch.py" --check "$TO")"; then
     if [ -d "$TO" ]; then
         fail copy "Can't write to the SD card ($TO). Is it locked (the little switch on its side)?"
     fi
@@ -71,14 +74,27 @@ if [ -d "$TO" ]; then
         fail space "The SD card needs $sd_need GB free for the game; it has $sd_free GB."
 fi
 
+# ---- what there is to do --------------------------------------------------
+plan=""
+if [ -n "$FAKE" ]; then
+    plan="tools update disc lift effects switch"
+else
+    [ -x /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake ] || plan="tools"
+    [ -n "$(ls -A "$ROOT/build/update" 2>/dev/null)" ] || plan="$plan update"
+    plan="$plan $(bash "$ROOT/build.sh" --plan 2>/dev/null || echo "disc lift effects switch")"
+fi
+[ "$on_switch" = installed ] || plan="$plan copy"
+echo "@@plan $(echo $plan)"
+
 # ---- tools and update 1.5 -------------------------------------------------
 step tools
 if [ -z "$FAKE" ]; then
-    H2NX_PROGRESS="" bash "$ROOT/scripts/setup-tools.sh" ||
+    H2NX_PROGRESS=1 bash "$ROOT/scripts/setup-tools.sh" ||
         fail network "Couldn't get the build tools. Check your internet connection and try again."
 fi
 
 step update
+echo "@@detail Getting update 1.5 from halo2-recomp"
 if [ -z "$FAKE" ]; then
     ZIP="$(python3 "$ROOT/scripts/get-update.py" "$ROOT/build/update")"
     case $? in
@@ -136,5 +152,5 @@ fi
 # ---- onto the Switch ------------------------------------------------------
 step copy
 python3 "$ROOT/scripts/to-switch.py" "$OUT" "$TO" ||
-    fail copy "The copy to your Switch stopped. Check the SD card or the Wi-Fi connection and run the setup again: it carries on where it stopped."
+    fail copy "The copy to your Switch stopped. The game is built and kept on this PC, so nothing is lost. Check the SD card, or that the FTP screen is still open on your Switch, and press Install again: it carries on where it stopped."
 echo "@@done"

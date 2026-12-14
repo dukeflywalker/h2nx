@@ -191,6 +191,12 @@ class CopyTests:
         self.assertIn("@@percent 100", out)
         self.assertFalse(any(x.endswith(".part") for x in self.card.names()))
 
+    def test_says_how_much(self):
+        _, out = self.copy()
+        self.assertIn("@@detail Copied 0 of 1 MB", out)
+        self.assertEqual(ts.amount(2100000000, 4500000000), "2.1 of 4.5 GB")
+        self.assertEqual(ts.amount(30000000, 120400000), "30 of 120 MB")
+
     def test_skips_unchanged(self):
         self.copy()
         n, _ = self.copy()
@@ -303,6 +309,25 @@ class AddressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = ts.parse_target(d)
             self.assertIsInstance(t, ts.DirTarget)
+
+    def test_check_says_installed(self):
+        def check(target):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = ts.main(["to-switch.py", "--check", target])
+            return code, out.getvalue().strip()
+        with tempfile.TemporaryDirectory() as d:
+            src, card = os.path.join(d, "src"), os.path.join(d, "card")
+            os.makedirs(os.path.join(src, "game"))
+            os.makedirs(card)
+            for rel in ("h2nx.nro", "game/default.xbe"):
+                with open(os.path.join(src, rel), "wb") as f:
+                    f.write(b"x")
+            self.assertEqual(check(card), (0, ""))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ts.copy(src, ts.parse_target(card))
+            self.assertEqual(check(card), (0, "installed"))
+            self.assertEqual(check(os.path.join(d, "none"))[0], 1)
 
 
 if __name__ == "__main__":

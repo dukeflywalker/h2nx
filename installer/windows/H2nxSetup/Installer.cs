@@ -9,6 +9,12 @@ using H2nxSetup.Core;
 
 namespace H2nxSetup
 {
+    /// <summary>Not a failure: the next thing to do is restart Windows.</summary>
+    class RestartNeeded : UserFacingException
+    {
+        public RestartNeeded(string message) : base(message) { }
+    }
+
     /// <summary>The setup's work: WSL, the h2nx distribution, then bootstrap.sh inside it.</summary>
     class Installer
     {
@@ -24,6 +30,38 @@ namespace H2nxSetup
         public Func<string, bool> Ask;                    // a yes/no question to the player
         Process running;
         bool cancelled;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+
+        public bool Cancelled { get { return cancelled; } }
+
+        /// <summary>True if this PC has built h2nx before (the next time is an update: minutes).</summary>
+        public static bool BuiltBefore { get { return File.Exists(BuiltMarker); } }
+
+        [StructLayout(LayoutKind.Sequential)]
+        class MemoryStatus
+        {
+            public uint Length = 64, Load;
+            public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtended;
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus status);
+
+        /// <summary>How many files the build compiles at once here: one for each
+        /// processor, or fewer with little memory (build.sh: a job for each GB that
+        /// Linux has free, and WSL gives Linux half of the PC's).</summary>
+        public static int Jobs()
+        {
+            int jobs = Environment.ProcessorCount;
+            try
+            {
+                var m = new MemoryStatus();
+                if (GlobalMemoryStatusEx(m) && m.TotalPhys > 0)
+                    jobs = Math.Min(jobs, (int)(m.TotalPhys / 2 / (1UL << 30)) - 1);
+            }
+            catch { }
+            return Math.Max(1, jobs);
+        }
 
         static string WslExe
         {
@@ -36,9 +74,12 @@ namespace H2nxSetup
             }
         }
 
+        /// <summary>A line in the log, with the minutes and seconds since the setup started.</summary>
         void Log(string text)
         {
-            lock (this) File.AppendAllText(LogPath, text + Environment.NewLine, Encoding.UTF8);
+            var t = clock.Elapsed;
+            var at = string.Format("[{0:00}:{1:00}] ", (int)t.TotalMinutes, t.Seconds);
+            lock (this) File.AppendAllText(LogPath, at + text + Environment.NewLine, Encoding.UTF8);
         }
 
         void Say(string text)
@@ -112,10 +153,21 @@ namespace H2nxSetup
         public async Task RunAsync(string discPath, SwitchTarget target)
         {
             Directory.CreateDirectory(Home);
+            clock.Restart();
             Log("");
-            Log("==== h2nx Setup " + typeof(Installer).Assembly.GetName().Version + ", " + DateTime.Now.ToString("u"));
+            Log("==== h2nx Setup " + typeof(Installer).Assembly.GetName().Version + ", " + DateTime.Now.ToString("u") +
+                ", " + Environment.ProcessorCount + " processors, " + Jobs() + " jobs");
             var disc = PathMap.ToWsl(discPath);
             if (!File.Exists(discPath)) throw new UserFacingException("Your disc image wasn't found. Pick it again with Browse.");
+
+            // For trying the window without WSL: H2NX_SETUP_REPLAY names a file of
+            // "MILLISECONDS LINE" lines, played as if the build had printed them.
+            var replay = Environment.GetEnvironmentVariable("H2NX_SETUP_REPLAY");
+            if (!string.IsNullOrEmpty(replay))
+            {
+                await Task.Run(() => Replay(replay));
+                return;
+            }
 
             var drive = new DriveInfo(Path.GetPathRoot(Home));
             var space = SpaceCheck.Problem(drive.AvailableFreeSpace, File.Exists(BuiltMarker));
@@ -166,8 +218,8 @@ namespace H2nxSetup
                 if (state == WslState.Missing) state = WslState.NeedsRestart;
             }
             if (state == WslState.NeedsRestart)
-                throw new UserFacingException("Windows needs to restart to finish setting up WSL. " +
-                                              "Restart, then open h2nx Setup again.");
+                throw new RestartNeeded("Windows needs to restart to finish setting up WSL. " +
+                                        "Restart your PC, then open h2nx Setup again: it carries on from here.");
             if (state == WslState.NoVirtualization)
                 wslVersion = 1;   // WSL 1 works without the CPU's virtualization
         }
@@ -210,6 +262,39 @@ namespace H2nxSetup
             }
         }
 
+        bool finished;      // the build said "@@done" or "@@error"
+
+        /// <summary>One line of the build's output: into the log, and to the window.</summary>
+        void Line(ProgressParser parser, string l, bool real)
+        {
+            if (l == null) return;
+            Log(l);
+            ProgressEvent ev;
+            lock (parser) ev = parser.Feed(l);
+            if (ev.Kind == ProgressKind.Done || ev.Kind == ProgressKind.Error) finished = true;
+            if (ev.Kind == ProgressKind.Done && real) File.WriteAllText(BuiltMarker, DateTime.Now.ToString("u"));
+            var p = Progress;
+            if (p != null) p(ev);
+        }
+
+        void Replay(string file)
+        {
+            var parser = new ProgressParser();
+            finished = false;
+            foreach (var raw in File.ReadAllLines(file))
+            {
+                if (cancelled) return;
+                var sp = raw.IndexOf(' ');
+                int ms;
+                if (sp <= 0 || !int.TryParse(raw.Substring(0, sp), out ms)) continue;
+                for (int waited = 0; waited < ms && !cancelled; waited += 50) System.Threading.Thread.Sleep(Math.Min(50, ms - waited));
+                Line(parser, raw.Substring(sp + 1), false);
+            }
+            if (!finished && !cancelled)
+                throw new UserFacingException("The setup stopped unexpectedly. Show the log for details, " +
+                                              "or run it again: it carries on where it stopped.");
+        }
+
         void RunSetup(string[] args)
         {
             var psi = new ProcessStartInfo(WslExe, WinArgs.Join(args))
@@ -220,17 +305,8 @@ namespace H2nxSetup
             };
             psi.EnvironmentVariables["WSL_UTF8"] = "1";
             var parser = new ProgressParser();
-            bool finished = false;
-            Action<string> line = l =>
-            {
-                if (l == null) return;
-                Log(l);
-                var ev = parser.Feed(l);
-                if (ev.Kind == ProgressKind.Done || ev.Kind == ProgressKind.Error) finished = true;
-                if (ev.Kind == ProgressKind.Done) File.WriteAllText(BuiltMarker, DateTime.Now.ToString("u"));
-                var p = Progress;
-                if (p != null) p(ev);
-            };
+            finished = false;
+            Action<string> line = l => Line(parser, l, true);
             using (var proc = new Process { StartInfo = psi })
             {
                 proc.OutputDataReceived += (s, e) => line(e.Data);

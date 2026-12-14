@@ -15,6 +15,7 @@
 #                    no reverb or radio voices)
 #   --container      build in the container even if devkitPro is installed
 #   --no-container   never use the container
+#   --plan           only say which long steps a build would do now
 #
 # What you get is out/switch/h2nx: copy it to your SD card. It holds code
 # and files from your copy of the game: keep it to yourself.
@@ -22,14 +23,36 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 H2="$ROOT/halo2-native-tu15"
-DISC="" UPDATE="" EFFECTS=1 JOBS="" CONTAINER=auto
+DISC="" UPDATE="" EFFECTS=1 JOBS="" CONTAINER=auto PLAN=0
 ARGS=("$@")
 NVK_URL="https://github.com/DevCrashDay/OpenTrickyNX/releases/download/nvk-sdk/mesa-switch-nvk-sdk.zip"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
-# H2NX_PROGRESS=1: a line "@@step NAME" before each long step, for the Windows setup
+# H2NX_PROGRESS=1, for the Windows setup's window: a line "@@step NAME" before
+# each long step, and inside the steps "@@percent N" and "@@detail TEXT"
+# (scripts/progress.py reads them out of the tools' output)
 step() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then echo "@@step $1"; fi; }
+detail() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then echo "@@detail $*"; fi; }
+progress() { if [ "${H2NX_PROGRESS:-}" = 1 ]; then python3 "$ROOT/scripts/progress.py" "$@"; else cat; fi; }
+# The copy from the disc says nothing as it goes: its progress is the size of
+# the folder it fills ($1, $2 MB when done). Stops with this script.
+WATCH=""
+trap 'if [ -n "$WATCH" ]; then kill "$WATCH" 2>/dev/null || true; fi' EXIT
+watch_size() {
+    local mb pct last=-1 i=0
+    while sleep 2 && kill -0 $$ 2>/dev/null && [ $i -lt 1800 ]; do
+        i=$((i + 1))
+        mb=$(du -sm "$1" 2>/dev/null | cut -f1)
+        pct=$(( ${mb:-0} * 100 / $2 ))
+        if [ "$pct" -gt 99 ]; then pct=99; fi
+        if [ "$pct" != "$last" ]; then
+            last=$pct
+            echo "@@percent $pct"
+            awk -v a="${mb:-0}" -v b="$2" 'BEGIN { printf "@@detail Copied %.1f of %.1f GB\n", a / 1024, b / 1024 }'
+        fi
+    done
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -41,10 +64,31 @@ while [ $# -gt 0 ]; do
     --no-effects) EFFECTS=0; shift ;;
     --container)  CONTAINER=yes; shift ;;
     --no-container) CONTAINER=no; shift ;;
-    -h|--help)    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --plan)       PLAN=1; shift ;;
+    -h|--help)    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "I don't know the option $1 (try --help)" ;;
     esac
 done
+
+# ---- --plan ----------------------------------------------------------------
+# The long steps a build would do now, on one line, by the same tests as the
+# steps themselves below (the setup's window shows the rest as done already).
+LIFT_ID="$(cat "$ROOT/scripts/lift.sh" "$H2/analysis/apply-gen-patches.py" 2>/dev/null | sha256sum | cut -c1-16)"
+if [ "$PLAN" = 1 ]; then
+    plan=""
+    [ -f "$H2/game/tu15-install.json" ] || plan="$plan disc"
+    lift=0
+    [ "$(cat "$ROOT/build/lifted" 2>/dev/null)" = "$LIFT_ID" ] || lift=1
+    [ "$lift" = 0 ] || plan="$plan lift"
+    [ "$EFFECTS" = 0 ] || [ -f "$H2/src/recomp/dsp/dsp_programs.c" ] || plan="$plan effects"
+    # the Switch build: all of it after a new translation or a new version of h2nx
+    now="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo none)"
+    if [ "$lift" = 1 ] || [ ! -f "$ROOT/build-switch/h2nx.nro" ] || [ "$(cat "$ROOT/build/built-commit" 2>/dev/null)" != "$now" ]; then
+        plan="$plan switch"
+    fi
+    echo "${plan# }"
+    exit 0
+fi
 
 # ---- in a container -------------------------------------------------------
 # devkitPro's image has the Switch tools; scripts/Containerfile adds the few
@@ -113,8 +157,12 @@ if [ ! -f "$NVK_SDK/lib/libvulkan.a" ] && [ "$NVK_SDK" = "$ROOT/build/nvk-sdk/po
     python3 "$ROOT/scripts/get-nvk.py" "${H2NX_NVK_URL:-$NVK_URL}" "$ROOT/build/nvk-sdk"
 fi
 [ -f "$NVK_SDK/lib/libvulkan.a" ] || die "no Vulkan driver files in $NVK_SDK (docs/BUILDING.md, step 2)"
-if [ -z "$JOBS" ]; then         # the big files take some 3 GB each
-    gb=$(awk '/MemAvailable/ { print int($2 / 1048576 / 3) }' /proc/meminfo)
+if [ -z "$JOBS" ]; then
+    # One compiler takes up to 0.75 GB on the biggest translated file (176 MB
+    # on average, measured over the whole Switch build): a job for each GB
+    # of free memory, less one GB for everything else. WSL gives Linux half
+    # of the PC's memory, so this is what decides it on most PCs.
+    gb=$(awk '/MemAvailable/ { print int($2 / 1048576) - 1 }' /proc/meminfo)
     JOBS=$(nproc)
     if [ "$gb" -lt "$JOBS" ]; then JOBS=$gb; fi
     if [ "$JOBS" -lt 1 ]; then JOBS=1; fi
@@ -131,6 +179,10 @@ if [ ! -f "$H2/game/tu15-install.json" ]; then
     say "Copying the game from your disc (about 4.5 GB)"
     [ -n "$DISC" ] || die "say where your disc is: --disc \"Halo 2.iso\""
     [ -e "$DISC" ] || die "there is no $DISC"
+    if [ "${H2NX_PROGRESS:-}" = 1 ]; then
+        watch_size "$H2/game" 4500 &
+        WATCH=$!
+    fi
     if [ -n "$UPDATE" ]; then
         [ -e "$UPDATE" ] || die "there is no $UPDATE"
         "$PY" "$ROOT/scripts/title-update.py" "$DISC" "$UPDATE" "$H2/installer" "$H2/game" ||
@@ -141,6 +193,11 @@ if [ ! -f "$H2/game/tu15-install.json" ]; then
     if [ ! -f "$H2/game/tu15-install.json" ]; then
         "$PY" "$H2/installer/tu15_install.py" --disc "$DISC" --dest "$H2/game"
     fi
+    if [ -n "$WATCH" ]; then
+        kill "$WATCH" 2>/dev/null || true
+        wait "$WATCH" 2>/dev/null || true
+        WATCH=""
+    fi
 fi
 
 # ---- the game's code, to C ------------------------------------------------
@@ -150,7 +207,7 @@ if [ "$(cat "$ROOT/build/lifted" 2>/dev/null)" != "$LIFT_ID" ]; then
     step lift
     say "Translating the game's code"
     mkdir -p "$ROOT/build"
-    PY="$PY" bash "$ROOT/scripts/lift.sh" game
+    PY="$PY" bash "$ROOT/scripts/lift.sh" game | progress lift 0 100
     echo "$LIFT_ID" > "$ROOT/build/lifted"
 fi
 
@@ -158,6 +215,7 @@ fi
 if [ "$EFFECTS" = 1 ] && [ ! -f "$H2/src/recomp/dsp/dsp_programs.c" ]; then
     step effects
     say "Getting the game's sound effects (it is built for this computer, then started without a window for a moment)"
+    detail "Building the game for this PC, to read its sound effects"
     bash "$ROOT/scripts/sound-effects.sh" "$JOBS" ||
         die "that did not work. Try again, or build without them: --no-effects"
 fi
@@ -165,7 +223,9 @@ fi
 # ---- the Switch -----------------------------------------------------------
 step switch
 say "Building for the Switch ($JOBS files at a time)"
-SWITCH_JOBS="$JOBS" bash "$ROOT/scripts/build-switch.sh"
+detail "Getting ready to compile"
+SWITCH_JOBS="$JOBS" bash "$ROOT/scripts/build-switch.sh" | progress ninja 0 100 "Compiled {} of {} files"
+git -C "$ROOT" rev-parse HEAD > "$ROOT/build/built-commit" 2>/dev/null || rm -f "$ROOT/build/built-commit"
 
 say "Putting it together"
 OUT="$ROOT/out/switch/h2nx"

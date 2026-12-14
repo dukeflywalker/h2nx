@@ -53,7 +53,18 @@ class SetupRunTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.sd, "switch", "h2nx", "h2nx.nro")))
         self.assertTrue(os.path.isfile(os.path.join(self.sd, "switch", "h2nx", "vk_pipeline.cache")))
         self.assertTrue(any(l.startswith("@@percent ") for l in lines))
+        self.assertTrue(any(l.startswith("@@detail Copied ") for l in lines))
         self.assertFalse([l for l in lines if l.startswith("@@note ")])
+
+    def test_plan_before_the_steps(self):
+        code, lines, log = self.run_setup()
+        self.assertEqual(code, 0, log)
+        at = [i for i, l in enumerate(lines) if l.startswith("@@")]
+        self.assertEqual(lines[at[0]], "@@plan tools update disc lift effects switch copy")
+        # again, with the game on the card already: the copy is a small one
+        code, lines, log = self.run_setup()
+        self.assertEqual(code, 0, log)
+        self.assertIn("@@plan tools update disc lift effects switch", lines)
 
     def test_shaders_failure_not_fatal(self):
         # graphics not prepared on the PC: the Switch prepares them on the first start
