@@ -200,6 +200,7 @@ typedef struct {
     uint32_t nq;
     int qreset;
     uint32_t npass;                 /* render passes begun in the frame */
+    int pskip;                      /* RECOMP_VKR_GPUPROF_EVERY: not this frame */
     struct VkrProfDraw *meta;
     /* h2nx: visibility tests (vkr_zpass): occlusion queries of this use */
     VkQueryPool oq;
@@ -228,6 +229,7 @@ struct VkrZRep { uint32_t va; uint64_t stamp; double t0; int nseg, over; struct 
 typedef struct VkrProfDraw {
     uint32_t nidx, topo, vsh, blend, src, dst, eq, mask, stages, final0, alpha;
     uint32_t tw[2], th[2], scw, sch;
+    uint32_t rtw, rth;  /* the render target's size (0: a pass end or copy, no draw) */
     float psize;
     uint32_t pk;        /* the pipeline it drew with: 0 specialized, 1 interpreting (still compiling) */
 } VkrProfDraw;
@@ -471,6 +473,8 @@ struct VkrContext {
     uint32_t n_draw_waits;               /* h2nx: of the last, left out (light_waits) */
     uint32_t img_gen;                    /* h2nx: vkr_tex_gen */
     int prof_frame;                 /* RECOMP_VKR_GPUPROF_FRAME=1: frame start/end only */
+    int prof_every;                 /* RECOMP_VKR_GPUPROF_EVERY=<n>: one frame in n timed */
+    unsigned prof_count;
     float vsh_consts[192][4];
 
     /* RECOMP_CRT=1: CRT post-process of the full-resolution image (crt.frag).
@@ -2771,6 +2775,15 @@ VkrContext *vkr_create(void)
             qpi.queryType = VK_QUERY_TYPE_TIMESTAMP; qpi.queryCount = VKR_PROF_MAX;
             c->prof_thr = atof(e);
             c->prof_frame = getenv("RECOMP_VKR_GPUPROF_FRAME") != NULL;
+            {
+                /* RECOMP_VKR_GPUPROF_EVERY=<n>: only one frame in n gets the
+                 * timestamps. On the console a timestamp after every draw
+                 * makes that frame slower, and the resolution follows the
+                 * GPU's time (nx_vk_backend.c dock_follow): one frame in 60
+                 * keeps a play session close to what it would be. */
+                const char *ev = getenv("RECOMP_VKR_GPUPROF_EVERY");
+                c->prof_every = ev && *ev ? atoi(ev) : 0;
+            }
             c->ts_period = pp.limits.timestampPeriod;
             for (f = 0; f < VKR_FRAMES; f++) {
                 if (vkCreateQueryPool(c->dev, &qpi, NULL, &c->fr[f].qp) != VK_SUCCESS
@@ -2785,14 +2798,28 @@ VkrContext *vkr_create(void)
     }
     {
         /* The NV2A's Z24S8 has a stencil buffer that SSX 3 uses (the snow
-         * trail surfaces fix up depth through it); a format with stencil. */
-        static const VkFormat cand[] = {VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT};
+         * trail surfaces fix up depth through it); a format with stencil.
+         * h2nx: the NV2A's own Z24S8 first. NVIDIA keeps D32_SFLOAT_S8_UINT
+         * as a 32-bit depth plane and a stencil plane, 8 bytes a pixel against
+         * D24S8's 4: half the depth traffic of every draw, and the Switch's GPU
+         * is short of memory bandwidth (run 106: about half its frame time
+         * grows with the pixels drawn). The precision is the Xbox's own 24
+         * bits; W-buffered depths (1 - K/w, wbuf_near) lie near 1, where a
+         * 32-bit float resolves 2^-24 too, and so does the polygon offset's
+         * unit. RECOMP_VKR_DEPTH32=1: the 32-bit float format first, as
+         * before. AMD has no D24S8 and keeps D32S8 either way. */
+        static const VkFormat d24_first[] = {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT};
+        static const VkFormat d32_first[] = {VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT};
+        const char *e32 = getenv("RECOMP_VKR_DEPTH32");
+        const VkFormat *cand = e32 && *e32 == '1' ? d32_first : d24_first;
         int k;
         c->depth_fmt = VK_FORMAT_D32_SFLOAT;
         for (k = 0; k < 2; k++) {
             VkFormatProperties fp;
+            const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                              | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;   /* the scene pass samples it */
             vkGetPhysicalDeviceFormatProperties(c->phys, cand[k], &fp);
-            if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+            if ((fp.optimalTilingFeatures & need) == need) {
                 c->depth_fmt = cand[k];
                 c->has_stencil = 1;
                 break;
@@ -2800,6 +2827,9 @@ VkrContext *vkr_create(void)
         }
         if (!c->has_stencil)
             fprintf(stderr, "[VKR] no depth-stencil format: stencil ignored\n");
+        else
+            fprintf(stderr, "[VKR] depth buffer: %s\n", c->depth_fmt == VK_FORMAT_D24_UNORM_S8_UINT
+                    ? "D24S8, the Xbox's own (4 bytes a pixel)" : "D32S8 (32-bit float depth and stencil)");
     }
     if (!getenv("H2VK_NO_OCCLUSION")) {
         /* h2nx: visibility tests (lens flares, glows) as occlusion queries;
@@ -3556,7 +3586,7 @@ static void prof_mark(VkrContext *c, const VkrDrawState *st, uint32_t nidx, int 
 {
     VkrFrame *fr = &c->fr[c->cur];
     VkrProfDraw *m;
-    if (c->prof_thr <= 0 || !fr->qreset || fr->nq >= VKR_PROF_MAX || (st && c->prof_frame))
+    if (c->prof_thr <= 0 || !fr->qreset || fr->pskip || fr->nq >= VKR_PROF_MAX || (st && c->prof_frame))
         return;
     m = &fr->meta[fr->nq];
     memset(m, 0, sizeof *m);
@@ -3570,6 +3600,7 @@ static void prof_mark(VkrContext *c, const VkrDrawState *st, uint32_t nidx, int 
         for (k = 0; k < 2; k++)
             if (st->tex[k]) { m->tw[k] = st->tex[k]->w; m->th[k] = st->tex[k]->h; }
         m->scw = c->sc.extent.width; m->sch = c->sc.extent.height;
+        m->rtw = c->sw; m->rth = c->sh;
         m->pk = c->pipe_kind;
     }
     vkCmdWriteTimestamp2(c->cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, fr->qp, fr->nq);
@@ -3602,10 +3633,11 @@ static void prof_report(VkrContext *c, int slot)
             sum = mx = 0; nf = passes = 0;
         }
     }
-    /* the first 20 slow frames, then one in 30 (the start is all warm-up) */
-    if (total < c->prof_thr || c->prof_said >= 200)
+    /* the first 20 slow frames, then one in 30 (the start is all warm-up);
+     * with RECOMP_VKR_GPUPROF_EVERY, every slow one timed, up to 400 */
+    if (total < c->prof_thr || c->prof_said >= (c->prof_every > 1 ? 400 : 200))
         return;
-    if (c->prof_said >= 20 && ++c->prof_slow % 30)
+    if (c->prof_every <= 1 && c->prof_said >= 20 && ++c->prof_slow % 30)
         return;
     c->prof_said++;
     for (k = 0; k < 8; k++) top[k] = -1;
@@ -3631,6 +3663,47 @@ static void prof_report(VkrContext *c, int slot)
                 !m->nidx ? "-" : m->vsh ? "vsh" : "cpu", m->blend, m->src, m->dst, m->eq, m->mask,
                 m->stages, m->final0, m->alpha, m->tw[0], m->th[0], m->tw[1], m->th[1],
                 m->scw, m->sch, m->psize, m->pk ? " INTERPRETED" : "");
+    }
+    {   /* where the frame's time went: by render target, blended or not */
+        struct { uint32_t w, h, n; double ms; } tg[12];
+        int ntg = 0, j;
+        double blended = 0.0, opaque = 0.0, pts = 0.0, between = 0.0;
+        char line[512], *p = line;
+        for (i = 1; i < n; i++) {
+            const VkrProfDraw *m = &fr->meta[i];
+            double d = (double)(ts[i] - ts[i - 1]) * c->ts_period / 1e6;
+            if (!m->rtw) {
+                between += d;
+                continue;
+            }
+            if (m->topo == 2) pts += d;
+            else if (m->blend) blended += d;
+            else opaque += d;
+            for (j = 0; j < ntg && (tg[j].w != m->rtw || tg[j].h != m->rth); j++)
+                ;
+            if (j == ntg && ntg < 12) {
+                tg[j].w = m->rtw; tg[j].h = m->rth; tg[j].n = 0; tg[j].ms = 0.0;
+                ntg++;
+            }
+            if (j < ntg) {
+                tg[j].n++;
+                tg[j].ms += d;
+            }
+        }
+        p += snprintf(p, sizeof line, "[GPUPROF]   by target:");
+        for (;;) {                                  /* the most time first */
+            int b = -1;
+            for (j = 0; j < ntg; j++)
+                if (tg[j].n && (b < 0 || tg[j].ms > tg[b].ms))
+                    b = j;
+            if (b < 0 || (size_t)(p - line) > sizeof line - 48)
+                break;
+            p += snprintf(p, sizeof line - (size_t)(p - line), " %ux%u %.2f ms (%u)",
+                          tg[b].w, tg[b].h, tg[b].ms, tg[b].n);
+            tg[b].n = 0;
+        }
+        fprintf(stderr, "%s | opaque %.2f ms, blended %.2f, points %.2f, between passes %.2f\n",
+                line, opaque, blended, pts, between);
     }
 }
 
@@ -3886,11 +3959,15 @@ static int begin_cmd(VkrContext *c)
         c->oq_next = 0;
     }
     if (c->prof_thr > 0 && !c->fr[c->cur].qreset) {
-        vkCmdResetQueryPool(c->cmd, c->fr[c->cur].qp, 0, VKR_PROF_MAX);
-        c->fr[c->cur].qreset = 1;
-        c->fr[c->cur].nq = 0;
-        c->fr[c->cur].npass = 0;
-        prof_mark(c, NULL, 0, -1);
+        VkrFrame *pf = &c->fr[c->cur];
+        pf->qreset = 1;
+        pf->nq = 0;
+        pf->npass = 0;
+        pf->pskip = c->prof_every > 1 && c->prof_count++ % (unsigned)c->prof_every != 0;
+        if (!pf->pskip) {
+            vkCmdResetQueryPool(c->cmd, pf->qp, 0, VKR_PROF_MAX);
+            prof_mark(c, NULL, 0, -1);
+        }
     }
     barrier(c, c->color, VK_IMAGE_ASPECT_COLOR_BIT,
             c->color_valid ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,

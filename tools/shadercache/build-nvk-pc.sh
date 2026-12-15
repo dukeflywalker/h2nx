@@ -43,7 +43,7 @@ if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
         libzstd-dev zlib1g-dev libelf-dev file
 fi
 
-if [ ! -d "$MESA_SRC/.git" ]; then
+if [ ! -e "$MESA_SRC/.git" ]; then          # a clone or a worktree (.git a file)
     mkdir -p "$MESA_SRC"
     git -C "$MESA_SRC" init -q
     git -C "$MESA_SRC" remote add origin "$MESA_REPO"

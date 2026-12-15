@@ -4,7 +4,7 @@
 
 ![The Scarab in Outskirts](docs/images/scarab.jpg)
 
-**Version 1.0.1** is out: [download h2nx Setup for Windows](../../releases/latest).
+**Version 1.0.2** is out: [download h2nx Setup for Windows](../../releases/latest).
 
 **No Halo 2 files are included.** You make the port yourself on your computer, from your own copy of the game. On Windows, a setup program does all of it: pick your disc image and your Switch, and press Install.
 

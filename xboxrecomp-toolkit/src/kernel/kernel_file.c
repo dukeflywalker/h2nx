@@ -1783,6 +1783,11 @@ NTSTATUS __stdcall xbox_NtReadFile(
     io_max = __atomic_load_n(&g_xbox_io_max, __ATOMIC_RELAXED);
     if (io_dt > io_max)
         __atomic_store_n(&g_xbox_io_max, io_dt, __ATOMIC_RELAXED);
+    {
+        extern void xbox_nx_io_wait(uint64_t ticks) __attribute__((weak));   /* fb_present_nx.c */
+        if (xbox_nx_io_wait)
+            xbox_nx_io_wait(io_dt);
+    }
 #endif
     if (n < 0) {
         XBOX_TRACE(XBOX_LOG_FILE, "NtReadFile(handle=%p) errno=%d", FileHandle, errno);

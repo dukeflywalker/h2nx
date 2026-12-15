@@ -308,7 +308,7 @@ unsigned xbox_FramebufferOverlayPixels(uint32_t *rgba, int w, int h)
  * This says whether a slow frame is the game's own code, the pushbuffer
  * executor recording Vulkan draws, the pipeline compiler, or something else. */
 #define NX_PROF_MAX 48
-static struct { Handle h; char name[12]; u64 last; int dead; } s_prof[NX_PROF_MAX];
+static struct { Handle h; char name[12]; u64 last; int dead; u64 io; } s_prof[NX_PROF_MAX];
 static int s_nprof;
 static pthread_mutex_t s_prof_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -331,8 +331,25 @@ void xbox_nx_thread_name(const char *name)
         snprintf(s_prof[i].name, sizeof s_prof[i].name, "%s", name);
         s_prof[i].last = 0;
         s_prof[i].dead = 0;
+        s_prof[i].io = 0;
     }
     pthread_mutex_unlock(&s_prof_lock);
+}
+
+/* h2nx: time a thread spent in the title's file reads (kernel_file.c, at
+ * each read), so the [READWAIT] line says which thread waited on the SD card:
+ * the game's own thread (a frame late) or a loader beside it. */
+static u64 s_io_other;
+void xbox_nx_io_wait(u64 ticks)
+{
+    Handle h = threadGetCurHandle();
+    int i, n = __atomic_load_n(&s_nprof, __ATOMIC_RELAXED);
+    for (i = 0; i < n; i++)
+        if (s_prof[i].h == h && !s_prof[i].dead) {
+            __atomic_fetch_add(&s_prof[i].io, ticks, __ATOMIC_RELAXED);
+            return;
+        }
+    __atomic_fetch_add(&s_io_other, ticks, __ATOMIC_RELAXED);
 }
 
 /* h2nx: while the pipeline compiler works (vkr.c pipe_worker; on != 0),
@@ -389,7 +406,7 @@ static void *cpu_stats_thread(void *unused)
         u64 idle1[3], t1, dt;
         char line[640], *p = line;
         int busy[3];
-        struct { char name[12]; u64 ticks; int n; } agg[NX_PROF_MAX];
+        struct { char name[12]; u64 ticks; int n; u64 io; } agg[NX_PROF_MAX];
         int na = 0, i, k;
         svcSleepThread(2000000000ull);
         for (c = 0; c < 3; c++)
@@ -419,8 +436,9 @@ static void *cpu_stats_thread(void *unused)
                 ;
             if (k == na) {
                 memcpy(agg[k].name, s_prof[i].name, sizeof agg[k].name);
-                agg[k].ticks = 0; agg[k].n = 0; na++;
+                agg[k].ticks = 0; agg[k].n = 0; agg[k].io = 0; na++;
             }
+            agg[k].io += __atomic_exchange_n(&s_prof[i].io, 0, __ATOMIC_RELAXED);
             if (s_prof[i].last)
                 agg[k].ticks += tk - s_prof[i].last;
             agg[k].n++;
@@ -499,6 +517,19 @@ static void *cpu_stats_thread(void *unused)
             }
         }
         fprintf(stderr, "%s\n", line);
+        {   /* h2nx: which threads waited on file reads (xbox_nx_io_wait) */
+            char w[256], *q = w;
+            u64 other = __atomic_exchange_n(&s_io_other, 0, __ATOMIC_RELAXED);
+            for (k = 0; k < na; k++)
+                if (agg[k].io && (size_t)(q - w) < sizeof w - 40)
+                    q += snprintf(q, sizeof w - (size_t)(q - w), " %s%s %llu ms", q == w ? "" : ",",
+                                  agg[k].name, (unsigned long long)(armTicksToNs(agg[k].io) / 1000000u));
+            if (other && (size_t)(q - w) < sizeof w - 40)
+                q += snprintf(q, sizeof w - (size_t)(q - w), " %sunnamed %llu ms", q == w ? "" : ",",
+                              (unsigned long long)(armTicksToNs(other) / 1000000u));
+            if (q != w)
+                fprintf(stderr, "[READWAIT]%s\n", w);
+        }
     }
     return NULL;
 }

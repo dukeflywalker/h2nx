@@ -2446,8 +2446,16 @@ static void dock_follow(int win_w, int win_h, int *lines)
         return;
     since = 0;
     ms = vkr_gpu_ms(s_vk, &worst, &n);
-    if (++said % 5 == 0)
-        fprintf(stderr, "[RES] the GPU: %.1f ms a frame (worst %.1f) at %d lines\n", ms, worst, *lines);
+    {
+        /* H2NX_RES_LOG=1: every second, not every 5th */
+        static int every = -1;
+        if (every < 0) {
+            const char *e = getenv("H2NX_RES_LOG");
+            every = e && *e == '1';
+        }
+        if (every || ++said % 5 == 0)
+            fprintf(stderr, "[RES] the GPU: %.1f ms a frame (worst %.1f) at %d lines\n", ms, worst, *lines);
+    }
     if (!s_dock_h || ms <= 0.0)             /* a fixed resolution */
         return;
     over = ms > s_gpu_full ? over + 1 : 0;
