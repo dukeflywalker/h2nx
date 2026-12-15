@@ -245,7 +245,7 @@ endif()
 if(NINTENDO_SWITCH)
     # a plain variable, not a cache entry: a build folder from an earlier
     # version would otherwise keep showing that version
-    set(H2NX_VERSION "1.0.3")
+    set(H2NX_VERSION "1.0.4")
     nx_generate_nacp(h2nx.nacp
         NAME "h2nx"
         AUTHOR "h2nx contributors"

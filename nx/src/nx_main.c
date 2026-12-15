@@ -435,6 +435,7 @@ static int guest_boot(void)
     return 0;
 }
 
+
 int main(int argc, char **argv)
 {
     const char *single_vblank;
@@ -442,6 +443,9 @@ int main(int argc, char **argv)
 #if defined(__SWITCH__)
     /* the .nro's folder as the working folder, the log, "h2nx env.txt" */
     h2nx_switch_init(argc, argv);
+    {   extern void h2nx_switch_language(void);   /* nx_switch.c */
+        h2nx_switch_language();
+    }
 #else
     (void)argc; (void)argv;
     setvbuf(stdout, NULL, _IONBF, 0);

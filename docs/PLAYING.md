@@ -36,6 +36,7 @@ You don't need to change anything. If you want to:
 | `H2NX_HANDHELD_RES=480` | Always 480p in handheld, like the original. Saves a little battery |
 | `RECOMP_VIDEO_WIDESCREEN=0` | 4:3 picture, like an old TV |
 | `H2NX_TUBE=1` | The experimental [tube TV look](TUBE-TV.md). Press both sticks in to switch it off and on |
+| `RECOMP_XC_LANGUAGE=3` | The game's language. It follows your Switch's language; this picks another: 1 English, 2 Japanese, 3 German, 4 French, 5 Spanish, 6 Italian, 7 Korean, 8 Chinese |
 
 To undo a setting, delete its line.
 

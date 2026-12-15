@@ -198,6 +198,45 @@ static void env_file(void)
     fprintf(stderr, "[ENV] %d setting(s) from %s\n", n, path);
 }
 
+/* The game's language: the Switch's own, unless "h2nx env.txt" sets RECOMP_XC_LANGUAGE (the Xbox's numbers:
+ * 1 English, 2 Japanese, 3 German, 4 French, 5 Spanish, 6 Italian, 7 Korean, 8 Chinese). The disc has those
+ * eight; a Switch in another language (Dutch, Portuguese, Russian) gets English. Halo 2 reads it at start. */
+void h2nx_switch_language(void)
+{
+    static const struct { SetLanguage sw; int xbox; const char *name; } map[] = {
+        { SetLanguage_ENUS, 1, "English" }, { SetLanguage_ENGB, 1, "English" },
+        { SetLanguage_JA, 2, "Japanese" },  { SetLanguage_DE, 3, "German" },
+        { SetLanguage_FR, 4, "French" },    { SetLanguage_FRCA, 4, "French" },
+        { SetLanguage_ES, 5, "Spanish" },   { SetLanguage_ES419, 5, "Spanish" },
+        { SetLanguage_IT, 6, "Italian" },   { SetLanguage_KO, 7, "Korean" },
+        { SetLanguage_ZHTW, 8, "Chinese" }, { SetLanguage_ZHHANT, 8, "Chinese" },
+        { SetLanguage_ZHCN, 8, "Chinese" }, { SetLanguage_ZHHANS, 8, "Chinese" },
+    };
+    u64 code = 0;
+    SetLanguage lang = SetLanguage_ENUS;
+    char v[4];
+    unsigned i;
+    int xbox = 1;
+    const char *name = "another (English)";
+    if (getenv("RECOMP_XC_LANGUAGE")) {
+        fprintf(stderr, "[BOOT] language: RECOMP_XC_LANGUAGE=%s from h2nx env.txt\n", getenv("RECOMP_XC_LANGUAGE"));
+        return;
+    }
+    if (R_FAILED(setInitialize()))
+        return;
+    if (R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &lang)))
+        for (i = 0; i < sizeof map / sizeof map[0]; i++)
+            if (map[i].sw == lang) {
+                xbox = map[i].xbox;
+                name = map[i].name;
+                break;
+            }
+    setExit();
+    snprintf(v, sizeof v, "%d", xbox);
+    setenv("RECOMP_XC_LANGUAGE", v, 1);
+    fprintf(stderr, "[BOOT] language: the Switch's is %s, so Halo 2's is %d\n", name, xbox);
+}
+
 void h2nx_switch_init(int argc, char **argv)
 {
     /* argv[0] is the .nro's path (sdmc:/switch/h2nx/h2nx.nro) */
