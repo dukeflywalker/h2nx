@@ -1514,6 +1514,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
      * what killed the process here, two interrupts in, with no fault report
      * because the fault was in the runtime rather than in the title. */
     unsigned waited = 0;
+    DWORD started_ms = GetTickCount();
     int plugged = 0;
     uint32_t last_status = 0;
     unsigned repeats = 0;
@@ -1554,8 +1555,14 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
         /* Operational is HCFS == 10b in bits 7:6. Interrupting a controller
          * the driver has not started yet is not a test of anything. */
         if ((control & 0xC0u) != 0x80u) {
-            if (++waited > 1500)              /* 30 s and it never started */
-                break;
+            /* Wait for it as long as it takes. This gave up after 1500 ticks --
+             * 30 s when a tick was 20 ms, 6 s at OHCI_TICK_MS 4 -- and a title
+             * slower than that to reach its USB driver had no controller for
+             * the whole session: h2nx issue 2, an SD card that took 6.4 s to
+             * make Halo 2's cache maps first. Past the first 6 s, look every
+             * 50 ms. */
+            if (++waited > 1500)
+                Sleep(50);
             continue;
         }
         if (!(enable & INTR_MIE))
@@ -1579,7 +1586,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
             }
             first_port = plug_port();
             fprintf(stderr, "  [OHCI0] operational after %u ms; device present "
-                            "since power-on on port %u\n", waited * 20, first_port + 1);
+                            "since power-on on port %u\n", (unsigned)(GetTickCount() - started_ms),
+                    first_port + 1);
             fflush(stderr);
         }
         if (!plugged && (enable & INTR_RHSC)) {
@@ -1599,7 +1607,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
             }
             first_port = port;
             fprintf(stderr, "  [OHCI0] operational after %u ms; %s "
-                            "arriving on port %u\n", waited * 20,
+                            "arriving on port %u\n", (unsigned)(GetTickCount() - started_ms),
                     s_hub_mode ? "controller hub 1" : "device", port + 1);
             fflush(stderr);
         }
