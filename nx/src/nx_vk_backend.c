@@ -20,6 +20,8 @@
  * RECOMP_GPU=cpu keeps the toolkit's software rasteriser.
  */
 #include <stddef.h>
+#include "h2nx_settings.h"
+#include "h2nx_clock.h"
 #include "kernel/guest_ptr.h"   /* XBOX_HOST */
 #include <stdint.h>
 #include <stdio.h>
@@ -32,6 +34,7 @@
 #include <kernel/nv2a_combiner.h>
 
 #include "vkr.h"
+#include "crt_chain.h"     /* the CRT styles: their lines */
 #include <kernel/recomp_perf.h>   /* RECOMP_PERF zones: draw, draw_tex, draw_vertex, draw_submit */
 #include "nx.h"
 #include "nx_render_thread.h"
@@ -1273,6 +1276,13 @@ static int xstate(VkrDrawState *st, const Nv2aSurface *s, const Nv2aXBatch *b)
         st->w_buffer = wbuf && guest_w;
         if (st->w_buffer)
             s_wbuf_draws++;
+        {   /* the near clip as set, whatever ZMIN_MAX_CONTROL says: Halo 2's first-person
+             * objects have 0.15 of the others' (vkr.c near_draw) */
+            uint32_t u = be_reg(0x0394);
+            float f;
+            memcpy(&f, &u, sizeof f);
+            st->wclip_min = isfinite(f) ? f : 0.0f;
+        }
         /* SET_CLIP_MIN/MAX (0x0394/0x0398) as clip planes when
          * SET_ZMIN_MAX_CONTROL's ZCLAMP_EN (0x1D78 bits 4-7) is CULL: in w
          * when the title w-buffers, in screen z otherwise, as on the NV2A,
@@ -2343,24 +2353,31 @@ static int be_readback(uint32_t color_va)
         frame = n;
         frame_n = (size_t)s_w * s_h * 4;
     }
-    char *tube_shot = NULL;
-    {   /* H2NX_TUBE_SHOT=<n> (test): every n-th frame also as the tube television shows it, H2NX_SNAP_DIR/tube-<flip>.ppm */
+    char *crt_shot = NULL;
+    {   /* H2NX_CRT_SHOT=<n> (test): every n-th frame also through the settings page's CRT style (Guest Advanced
+         * if none), its handheld preset at 1280x720 (H2NX_CRT_SHOT_DOCKED=1: docked, 1920x1080),
+         * H2NX_SNAP_DIR/crt-<flip>.ppm, and the frame itself as raw-<flip>.ppm */
         static char shot[1024];
-        static int every = -1;
-        if (every < 0)
-            every = getenv("H2NX_TUBE_SHOT") && getenv("H2NX_SNAP_DIR") ? atoi(getenv("H2NX_TUBE_SHOT")) : 0;
+        static int every = -1, dk;
+        if (every < 0) {
+            const char *st = h2nx_settings_switch("H2NX_CRT_STYLE");
+            every = getenv("H2NX_CRT_SHOT") && getenv("H2NX_SNAP_DIR") ? atoi(getenv("H2NX_CRT_SHOT")) : 0;
+            dk = getenv("H2NX_CRT_SHOT_DOCKED") && getenv("H2NX_CRT_SHOT_DOCKED")[0] == '1';
+            if (every > 0)
+                vkr_set_crt(s_vk, st && *st ? st : H2NX_CRT_STYLE_DEFAULT, dk);
+        }
         if (every > 0 && s_flips % (uint32_t)every == 0) {
-            snprintf(shot, sizeof shot, "%s/tube-%06u.ppm", getenv("H2NX_SNAP_DIR"), s_flips);
-            vkr_tube_shot(s_vk, shot, 1920, 1080);
-            tube_shot = shot;
+            snprintf(shot, sizeof shot, "%s/crt-%06u.ppm", getenv("H2NX_SNAP_DIR"), s_flips);
+            vkr_crt_shot(s_vk, shot, dk ? 1920 : 1280, dk ? 1080 : 720);
+            crt_shot = shot;
         }
     }
     if (!vkr_read_back(s_vk, frame))
         return 0;
-    if (tube_shot) {                    /* and the frame itself */
+    if (crt_shot) {                     /* and the frame itself */
         FILE *f;
-        snprintf(tube_shot, 1024, "%s/raw-%06u.ppm", getenv("H2NX_SNAP_DIR"), s_flips);
-        if ((f = fopen(tube_shot, "wb")) != NULL) {
+        snprintf(crt_shot, 1024, "%s/raw-%06u.ppm", getenv("H2NX_SNAP_DIR"), s_flips);
+        if ((f = fopen(crt_shot, "wb")) != NULL) {
             fprintf(f, "P6\n%u %u\n255\n", s_w, s_h);
             for (y = 0; y < s_w * s_h; y++) {
                 uint8_t rgb[3] = { frame[4 * y + 2], frame[4 * y + 1], frame[4 * y] };
@@ -2388,47 +2405,67 @@ static int be_readback(uint32_t color_va)
 }
 
 #if defined(__SWITCH__)
-/* What goes to the screen (2026-12-10).
- * Handheld: the game's own 640x480 as a big tube television shows it (vkr.c
- *   tube_record), on the whole 1280x720 panel.
- * Docked: drawn at the dock's resolution, with the tube's light and glow but
- *   nothing that blurs. Where the GPU cannot draw that much in a frame's
- *   time, at 900 or 720 lines until it can again.
- * L3 and R3 pressed together turn the tube off and on.
- * The tube is off unless H2NX_TUBE=1 (shelved 2026-12-12 until it looks
- *   better than the plain picture); without it handheld's window is 854x480
- *   as until run 65, and L3 + R3 do nothing.
+/* What goes to the screen.
+ * Handheld: up to the panel's 720 lines, by the GPU's time.
+ * Docked: drawn at the dock's resolution. Where the GPU cannot draw that much
+ *   in a frame's time, at 900 or 720 lines until it can again.
+ * The settings page's CRT effect (H2NX_CRT=1, H2NX_CRT_STYLE=<style>,
+ *   third_party/crt/styles.txt): the game drawn at the style's lines (480 at
+ *   least), 640 across, and held there; the style draws it onto the whole
+ *   screen (vkr.c crt_ready). Off, as without.
  * H2NX_DOCK_RES=<lines>: docked, always so many (480: as run 66).
  * H2NX_DOCK_60=1: docked, 60 frames a second -- the game's frame target one
  *   vblank and upstream's smooth motion between its 30 Hz updates
  *   (src/h2_interp.c) -- with half the GPU time a frame, so the resolution
- *   steps go further down. Handheld stays the game's own 30. */
+ *   steps go further down. Handheld stays the game's own 30.
+ * H2NX_HANDHELD_60=1 (test): handheld too, by the same rules. */
 #include <switch.h>
-static volatile int s_tube_off;             /* L3 + R3 */
+
+/* vkr.c, H2NX_PRESENT_CROP: the next buffers shown are cropped to w x h from their top-left corner,
+ * which the display scales to the screen (0 x 0: no crop). */
+void h2nx_window_crop(uint32_t w, uint32_t h)
+{
+    static int said;
+    NWindow *nw = nwindowGetDefault();
+    Result r = nwindowSetCrop(nw, 0, 0, (s32)w, (s32)h);
+    if (said < 6) {
+        said++;
+        fprintf(stderr, "[VKR] window crop %ux%u%s (scaling mode %u)\n", w, h, R_FAILED(r) ? ": refused" : "",
+                (unsigned)nw->scaling_mode);
+    }
+}
 
 void h2nx_pad_seen(unsigned port, uint16_t buttons)     /* xinput_device.c, at each read */
 {
-    static int was[4];
-    int both = (buttons & 0xC0) == 0xC0;    /* XBOX_GAMEPAD_LEFT_THUMB, _RIGHT_THUMB */
     if (port > 3)
         return;
     lat_press(port, buttons);
-    if (both && !was[port])
-        s_tube_off = !s_tube_off;
-    was[port] = both;
 }
 
-static double s_gpu_full = 30.0;            /* ms of the GPU a frame: lower the resolution */
-static double s_gpu_room = 25.0;            /* it would take so many at the next one up: raise it */
+static double s_gpu_full = 48.8;            /* ms of the GPU a frame: lower the resolution */
+static double s_gpu_room = 40.7;            /* it would take so many at the next one up: raise it */
 static int s_dock_60;                       /* docked now, at 60 frames a second */
 extern int g_halo2_single_vblank;           /* nx_main.c: the game's frame target */
 void h2_interp_set_enabled(int on);         /* src/h2_interp.c */
 
 static int s_dock_h;                        /* the most lines to draw (the dock's, 720 handheld); 0: fixed */
 
+static int s_narrow;    /* test (knock-out 43): 640 across in widescreen, the Xbox's own frame */
+static int s_handheld;  /* the last display_follow found the console handheld */
+
+/* H2NX_HANDHELD_NARROW=1 (the settings page's "Handheld resolution: Original"): handheld draws 640 across in
+ * widescreen like the Xbox, stretched by the copy and the display (run 142: 14.2 to 15.6 ms of main drawing
+ * against 17.7 to 17.9 at 853 across, Delta Towers). Docked is unchanged. */
+static int handheld_narrow(void)
+{
+    const char *v = h2nx_settings_switch("H2NX_HANDHELD_NARROW");   /* the page's, live */
+    return v && v[0] == '1';
+}
+
 static void dock_res(int win_w, int win_h, int lines)
 {
-    float sy = (float)lines / 480.0f, sx = h2nx_wide() ? sy * 4.0f / 3.0f : sy;
+    int narrow = s_narrow || (s_handheld && handheld_narrow());
+    float sy = (float)lines / 480.0f, sx = h2nx_wide() && !narrow ? sy * 4.0f / 3.0f : sy;
     vkr_set_display_xy(s_vk, (uint32_t)win_w, (uint32_t)win_h, sx, sy);
     fprintf(stderr, "[RES] window %dx%d, drawn at %dx%d\n", win_w, win_h, (int)(640.0f * sx + 0.5f), lines);
 }
@@ -2455,6 +2492,111 @@ static void dock_follow(int win_w, int win_h, int *lines)
         }
         if (every || ++said % 5 == 0)
             fprintf(stderr, "[RES] the GPU: %.1f ms a frame (worst %.1f) at %d lines\n", ms, worst, *lines);
+    }
+    {   /* H2NX_TEST_RES_CYCLE=720,480,240 (test): in a game, a new number of lines every 10 s, in turn,
+         * and no following the GPU. The GPU's time a frame at each, in the same stretch of play, splits it
+         * into a part that grows with the pixels and a part that does not ([RES] lines, H2NX_RES_LOG=1). */
+        /* H2NX_TEST_KNOCK=1 (test, with it): at each step the next of the renderer's knock-outs (vkr.c
+         * draw_indexed): all drawn, no pixels, no draws. Menus and loading screens are drawn in full. */
+        static int nc = -1, cyc[4], at, knock = -1, kmode;
+        static uint32_t secs;
+        /* in turn: all drawn and one triangle a draw, each with the vertex programs as built and with
+         * their second build (one register count); the copy to the screen into a quarter of it, then
+         * into an image of our own; no draws */
+        static int korder[6] = { 0, 26, 27, 28, 29, 30 }, kn = 6, kparsed;   /* H2NX_TEST_KNOCK_ORDER=0,28,... */
+        static const char *const kname[44] = { "all drawn", "no pixels", "no draws", "one triangle a draw",
+                                               "one triangle, descriptors kept", "one triangle, state kept",
+                                               "one triangle, state kept, new vertex shaders only",
+                                               "one triangle a draw, programs interpreted",
+                                               "all drawn, programs interpreted",
+                                               "all drawn, no barriers", "no draws, no barriers",
+                                               "all drawn, copy to a quarter of the screen",
+                                               "all drawn, copy to an image of our own",
+                                               "all drawn, one register count",
+                                               "one triangle a draw, one register count",
+                                               "all drawn, the copy writes black (no frame read)",
+                                               "all drawn, the copy reads an uncompressed still",
+                                               "all drawn, test: black drawn, 1 byte a pixel",
+                                               "all drawn, test: black drawn, 4 bytes a pixel",
+                                               "all drawn, test: black drawn, 8 bytes a pixel",
+                                               "all drawn, test: 4 bytes a pixel cleared",
+                                               "all drawn, test: the frame copied by the copy engine",
+                                               "all drawn, test 18 at the copy's start, own queries",
+                                               "all drawn, test 18 at the copy's start, full barriers round it",
+                                               "all drawn, test 18 at the frame's start",
+                                               "all drawn, test 18 at the end of the frame's own submit",
+                                               "all drawn, test 18 after the copy",
+                                               "all drawn, test 18 at the frame's start, the renderer waiting for the frame",
+                                               "all drawn, test 18 in its own submit after the frame",
+                                               "all drawn, test 18 in its own submit after the frame, waited for",
+                                               "all drawn, test 18 in its own submit on an idle GPU, waited for",
+                                               "all drawn, 30 into an image made at flip 30",
+                                               "all drawn, 30 into an image made at flip 30, + transfer source",
+                                               "all drawn, 30 into an image made in the level",
+                                               "all drawn, 30 into an image made in the level, + transfer source",
+                                               "all drawn, the copy at the frame's size, the display scaling it (crop)",
+                                               "all drawn, the second build (small ifs flattened)",
+                                               "all drawn, every texture one white texel",
+                                               "all drawn, mip levels not blended (bilinear)",
+                                               "all drawn, depth in memory of its own (compressed)",
+                                               "all drawn, depth and colour targets in memory of their own (compressed)",
+                                               "all drawn, depth without a zcull plane (no zcull store and load a pass)",
+                                               "all drawn, compiled vertex programs built for any input format",
+                                               "all drawn, 640 across (the Xbox's own width), widened by the copy and the display" };
+        if (knock < 0)
+            knock = getenv("H2NX_TEST_KNOCK") && getenv("H2NX_TEST_KNOCK")[0] == '1';
+        if (!kparsed) {
+            const char *e = getenv("H2NX_TEST_KNOCK_ORDER");
+            int n = 0;
+            kparsed = 1;
+            while (e && *e && n < 6) {
+                int v = atoi(e);
+                if (v >= 0 && v <= 43)
+                    korder[n++] = v;
+                e = strchr(e, ',');
+                e = e ? e + 1 : NULL;
+            }
+            if (n)
+                kn = n;
+        }
+        if (knock && kmode && !s_dock_h) {
+            kmode = 0;
+            s_narrow = 0;
+            vkr_set_knock(s_vk, 0);
+            fprintf(stderr, "[RES] test knock-out: all drawn (menus or loading)\n");
+        }
+        if (nc < 0) {
+            const char *e = getenv("H2NX_TEST_RES_CYCLE");
+            nc = 0;
+            while (e && *e && nc < 4) {
+                int v = atoi(e);
+                if (v >= 240 && v <= 1080)
+                    cyc[nc++] = v;
+                e = strchr(e, ',');
+                e = e ? e + 1 : NULL;
+            }
+            if (nc)
+                fprintf(stderr, "[RES] H2NX_TEST_RES_CYCLE: %d steps, 10 s each\n", nc);
+        }
+        if (nc > 0) {
+            if (s_dock_h && ++secs >= 10) {
+                secs = 0;
+                at = (at + 1) % nc;
+                *lines = cyc[at];
+                if (knock) {
+                    static int ki;
+                    ki = (ki + 1) % kn;
+                    kmode = korder[ki];
+                    s_narrow = kmode == 43;     /* (the renderer draws all: its knock-out 0) */
+                    vkr_set_knock(s_vk, kmode == 43 ? 0 : kmode);
+                }
+                fprintf(stderr, "[RES] test cycle: %d lines%s%s\n", *lines, knock ? ", knock-out: " : "",
+                        knock ? kname[kmode] : "");
+                dock_res(win_w, win_h, *lines);
+                vkr_gpu_ms(s_vk, NULL, NULL);
+            }
+            return;
+        }
     }
     if (!s_dock_h || ms <= 0.0)             /* a fixed resolution */
         return;
@@ -2487,29 +2629,178 @@ static void dock_follow(int win_w, int win_h, int *lines)
         }
 }
 
+/* H2NX_CLOCK_TEST=1 (test): can this program set the clocks? Some 20 s after the picture starts, a thread
+ * lists the rates the CPU and GPU accept, asks for CPU 1785 MHz (the speed the system's own boost mode
+ * uses) and GPU 768 MHz (docked's own), reads back what came, holds 20 s, and puts the rates it found back.
+ * Within Nintendo's own speeds only. Logs [CLKTEST]. */
+static void *clock_test(void *arg)
+{
+    static const PcvModuleId mods[2] = { PcvModuleId_CpuBus, PcvModuleId_GPU };
+    static const char *names[2] = { "cpu", "gpu" };
+    static const u32 want[2] = { 1785000000u, 768000000u };
+    ClkrstSession cs[2];
+    u32 was[2] = {0, 0}, now[2] = {0, 0};
+    int open[2] = {0, 0}, m, k;
+    (void)arg;
+    svcSleepThread(20000000000ll);
+    if (R_FAILED(clkrstInitialize())) {
+        fprintf(stderr, "[CLKTEST] clkrst: no\n");
+        return NULL;
+    }
+    {
+        FILE *f = fopen("sdmc:/atmosphere/contents/00FF0000636C6BFF/exefs.nsp", "rb");
+        fprintf(stderr, "[CLKTEST] sys-clk %s\n", f ? "installed" : "not installed");
+        if (f)
+            fclose(f);
+    }
+    for (m = 0; m < 2; m++) {
+        u32 rates[32];
+        s32 n = 0;
+        PcvClockRatesListType type = PcvClockRatesListType_Invalid;
+        Result r = clkrstOpenSession(&cs[m], mods[m], 3);
+        char line[400], *p = line;
+        if (R_FAILED(r)) {
+            fprintf(stderr, "[CLKTEST] %s: no session (%X)\n", names[m], r);
+            continue;
+        }
+        open[m] = 1;
+        clkrstGetClockRate(&cs[m], &was[m]);
+        r = clkrstGetPossibleClockRates(&cs[m], rates, 32, &type, &n);
+        p += snprintf(p, sizeof line, "[CLKTEST] %s now %u MHz; rates (%X, type %d):", names[m], was[m] / 1000000u,
+                      r, (int)type);
+        for (k = 0; R_SUCCEEDED(r) && k < n && k < 32; k++)
+            p += snprintf(p, sizeof line - (size_t)(p - line), " %u", rates[k] / 1000000u);
+        fprintf(stderr, "%s\n", line);
+    }
+    for (m = 0; m < 2; m++) {
+        Result r;
+        if (!open[m])
+            continue;
+        r = clkrstSetClockRate(&cs[m], want[m]);
+        svcSleepThread(100000000ll);
+        clkrstGetClockRate(&cs[m], &now[m]);
+        fprintf(stderr, "[CLKTEST] %s: asked %u MHz: %X, now %u MHz\n", names[m], want[m] / 1000000u, r,
+                now[m] / 1000000u);
+    }
+    for (k = 0; k < 4; k++) {               /* held? (the system may put its own back) */
+        svcSleepThread(5000000000ll);
+        for (m = 0; m < 2; m++)
+            if (open[m])
+                clkrstGetClockRate(&cs[m], &now[m]);
+        fprintf(stderr, "[CLKTEST] after %d s: cpu %u gpu %u MHz\n", (k + 1) * 5, now[0] / 1000000u, now[1] / 1000000u);
+    }
+    for (m = 0; m < 2; m++)
+        if (open[m]) {
+            clkrstSetClockRate(&cs[m], was[m]);
+            clkrstGetClockRate(&cs[m], &now[m]);
+            clkrstCloseSession(&cs[m]);
+        }
+    fprintf(stderr, "[CLKTEST] put back: cpu %u gpu %u MHz\n", now[0] / 1000000u, now[1] / 1000000u);
+    return NULL;
+}
+
+/* Handheld 60's GPU speed (h2nx_clock.c decides): looked at when the frame rate or the dock changes, and
+ * about once a second, since the system can put its own speed back (after sleep). The flip thread and the
+ * close (h2nx_clock_at_close) share it. H2NX_HANDHELD_60_GPU (MHz, test switch): 460, or 0 for none;
+ * default 384. Logs [CLK] when it sets a speed. */
+static pthread_mutex_t s_gpu_lock = PTHREAD_MUTEX_INITIALIZER;
+static H2nxGpuClock s_gpu_clk;
+static ClkrstSession s_gpu_cs;
+static int s_gpu_cs_ok = -1, s_gpu_fails;
+static uint32_t s_gpu_boost;
+
+static void gpu_follow(int want, int docked, const char *why)
+{
+    u32 now = 0, set, after = 0;
+    Result r;
+    int yielded;
+    pthread_mutex_lock(&s_gpu_lock);
+    yielded = s_gpu_clk.yielded;
+    if (s_gpu_cs_ok < 0) {
+        s_gpu_boost = h2nx_gpu_boost_hz(getenv("H2NX_HANDHELD_60_GPU"));
+        s_gpu_cs_ok = R_SUCCEEDED(clkrstInitialize()) && R_SUCCEEDED(clkrstOpenSession(&s_gpu_cs, PcvModuleId_GPU, 3));
+        if (!s_gpu_cs_ok)
+            fprintf(stderr, "[CLK] no GPU clock session: handheld 60 keeps the system's speed\n");
+    }
+    if (s_gpu_cs_ok > 0 && R_SUCCEEDED(clkrstGetClockRate(&s_gpu_cs, &now))
+        && (set = h2nx_gpu_clock_step(&s_gpu_clk, want, docked, now, s_gpu_boost)) != 0) {
+        r = clkrstSetClockRate(&s_gpu_cs, set);
+        clkrstGetClockRate(&s_gpu_cs, &after);
+        fprintf(stderr, "[CLK] GPU %u -> %u MHz (%s): %s, now %u MHz\n", now / 1000000u, set / 1000000u, why,
+                R_SUCCEEDED(r) ? "set" : "refused", after / 1000000u);
+        if (R_FAILED(r) || after != set) {
+            if (++s_gpu_fails >= 3) {   /* asked every second otherwise */
+                s_gpu_cs_ok = 0;
+                fprintf(stderr, "[CLK] the GPU speed would not change: left to the system from now on\n");
+            }
+        } else {
+            s_gpu_fails = 0;
+        }
+    }
+    if (s_gpu_clk.yielded && !yielded)
+        fprintf(stderr, "[CLK] the GPU was put back to %u MHz three times in a row (a clock tool's profile?): "
+                "left to it until 60 is chosen again\n", now / 1000000u);
+    pthread_mutex_unlock(&s_gpu_lock);
+}
+
+/* The system closing the program (vkr.c xbox_nx_before_close): the speed before handheld 60 back. */
+void h2nx_clock_at_close(void)
+{
+    gpu_follow(0, appletGetOperationMode() == AppletOperationMode_Console, "closing");
+}
+
 static void display_follow(void)
 {
-    static int env = -1, fixed, hfixed, last = -1, off = -1, lines = 480, win_w, win_h, want60, ui_res;
+    {
+        static int clk = -1;
+        if (clk < 0) {
+            pthread_t th;
+            clk = getenv("H2NX_CLOCK_TEST") && getenv("H2NX_CLOCK_TEST")[0] == '1';
+            if (clk && pthread_create(&th, NULL, clock_test, NULL) == 0)
+                pthread_detach(th);
+        }
+    }
+    static int env = -1, fixed, hfixed, last = -1, lines = 480, win_w, win_h, want60, ui_res, hh60, crt_lines;
+    static char crt_style[32];
+    static unsigned changes;
     uint32_t opts, mode = 0, net = 0;
     int docked, ui, key;
+    /* The settings page's rows (h2nx_settings.c) are read here, at start and again whenever the page changes
+     * one: the resolution is chosen again and the CRT style set again on this flip, and the frame rate
+     * follows at once in a one-player campaign. */
+    if (env >= 0 && changes != h2nx_settings_changes()) {
+        env = -1;
+        last = -1;
+        fprintf(stderr, "[RES] the settings page changed: frame rates, resolution and CRT style read again\n");
+    }
     if (env < 0) {
-        const char *e = getenv("H2NX_TUBE"), *r = getenv("H2NX_DOCK_RES"), *f = getenv("H2NX_DOCK_60");
-        env = e && *e == '1';               /* off unless asked for (2026-12-12: "more dull", shelved) */
+        const char *e = h2nx_settings_switch("H2NX_CRT"), *r = h2nx_settings_switch("H2NX_DOCK_RES");
+        const char *f = h2nx_settings_switch("H2NX_DOCK_60"), *h = h2nx_settings_switch("H2NX_HANDHELD_60");
+        const char *st = h2nx_settings_switch("H2NX_CRT_STYLE");
+        changes = h2nx_settings_changes();
+        env = e && *e == '1';               /* the CRT effect: off unless asked for */
+        snprintf(crt_style, sizeof crt_style, "%s", st && *st ? st : H2NX_CRT_STYLE_DEFAULT);
+        if (env && crt_style_find(crt_style) < 0) {    /* e.g. one taken out since (run 151), set in h2nx env.txt */
+            fprintf(stderr, "[CRT] no style \"%s\" in this build: %s instead\n", crt_style, H2NX_CRT_STYLE_DEFAULT);
+            snprintf(crt_style, sizeof crt_style, "%s", H2NX_CRT_STYLE_DEFAULT);
+        }
         want60 = !(f && *f == '0');         /* docked campaign at 60 unless H2NX_DOCK_60=0 */
+        hh60 = h && *h == '1';
         fixed = r ? atoi(r) : 0;
         if (fixed < 480 || fixed > 1080)
             fixed = 0;
         /* Handheld: up to the screen's own 720 lines at 30 frames a second, by the GPU's time like the dock
          * (run 81: 7 to 12 ms at 480 lines in play at 307 MHz). H2NX_HANDHELD_RES=480: the original's 480
-         * lines always, as before; any number from 480 to 720 is kept. The tube look stays at 480. */
+         * lines always, as before; any number from 480 to 720 is kept. */
         r = getenv("H2NX_HANDHELD_RES");
-        hfixed = env ? 480 : r ? atoi(r) : 0;
+        hfixed = r ? atoi(r) : 0;
         if (hfixed < 480 || hfixed > 720)
             hfixed = 0;
     }
     if (!vkr_presenting(s_vk))
         return;
     docked = appletGetOperationMode() == AppletOperationMode_Console;
+    s_handheld = !docked;
     /* The game's options (*(0x4F3218) + 8, h2_coop.c): +0 the mode (1 campaign, 2 multiplayer; 3 in the menus and
      * through the loading screen before a game, desktop 2026-12-12), +4 the network mode (1 local). */
     memcpy(&opts, GUEST_PTR(0x4F3218u), 4);
@@ -2531,7 +2822,7 @@ static void display_follow(void)
                 w = 1920;
                 h = 1080;
             }
-        } else if (!env && hfixed == 480) {
+        } else if (!env && hfixed == 480) {   /* with a CRT style: the panel's own 1280x720 */
             w = 854;
             h = 480;
         }
@@ -2548,12 +2839,20 @@ static void display_follow(void)
             lines = 480;
         }
         fprintf(stderr, "[RES] %s, %s\n", docked ? "docked" : "handheld", ui ? "menus or loading" : "in a game");
-        if (lines == 480 && win_h == 480)
+        /* The CRT style: the game at the style's lines, 480 at least, 640 across (what the style's first
+         * step is given: little or nothing to scale), and no resolution steps. */
+        crt_lines = env ? (int)crt_style_lines(crt_style_find(crt_style), docked) : 0;
+        vkr_set_crt(s_vk, env ? crt_style : NULL, docked);
+        if (env && crt_lines > 0) {
+            s_dock_h = 0;
+            lines = crt_lines > 480 ? crt_lines : 480;
+            vkr_set_display_xy(s_vk, (uint32_t)win_w, (uint32_t)win_h, 1.0f, (float)lines / 480.0f);
+            fprintf(stderr, "[RES] window %dx%d, drawn at 640x%d for the CRT style %s\n", win_w, win_h, lines, crt_style);
+        } else if (lines == 480 && win_h == 480 && !(s_handheld && handheld_narrow()))   /* Original: 640 across */
             vkr_set_display_xy(s_vk, (uint32_t)win_w, (uint32_t)win_h, 1.0f, 1.0f);
         else
             dock_res(win_w, win_h, lines);
         vkr_gpu_ms(s_vk, NULL, NULL);
-        off = -1;
     }
     {   /* 60 frames a second: docked, and only in a campaign game on this console alone. The game's options
          * (*(0x4F3218) + 8, h2_coop.c): +0 the mode (1 campaign, 2 multiplayer; the menus are neither), +4 the
@@ -2566,7 +2865,9 @@ static void display_follow(void)
         int solo;
         memcpy(&local, GUEST_PTR(0x56B000u), 4);
         solo = mode == 1 && net == 1 && local == 1;
-        int on = want60 && docked && solo;
+        /* docked by H2NX_DOCK_60, handheld by H2NX_HANDHELD_60, each on its own (the settings page has a row
+         * for each: docked at 30 does not take handheld 60 away) */
+        int on = solo && (docked ? want60 : hh60);
         if (on != s_dock_60) {
             s_dock_60 = on;
             g_halo2_single_vblank = on;
@@ -2574,20 +2875,28 @@ static void display_follow(void)
             /* Runs 71 and 73: at 1080 lines with 11.4 ms measured the frames came at 45 a second and the
              * game thread spun in the title's wait for push-buffer room (sub_00404A50); at 900 lines
              * with 8.9 ms they came at 60. The measure leaves out part of a frame's GPU time. */
-            fprintf(stderr, "[RES] %s\n", on ? "60 frames a second (docked campaign)" : "30 frames a second");
+            fprintf(stderr, "[RES] %s\n", !on ? "30 frames a second" : docked ? "60 frames a second (docked campaign)"
+                                                                     : "60 frames a second (handheld campaign, H2NX_HANDHELD_60)");
         }
     }
     /* Handheld at 30: the menus at 720 lines measured 27 to 36 ms and lost frames (run 81), and the measure
      * leaves out part of a frame's GPU time: down from 26 ms, up when the next step would stay under 20. */
     /* Run 86: the pause menu over a game at 720 lines measured 24.7 ms and came every 42 ms; play at 19.6
      * kept 30. Down from 22. */
-    s_gpu_full = s_dock_60 ? 10.5 : docked ? 30.0 : 22.0;
-    s_gpu_room = s_dock_60 ? 8.0 : docked ? 25.0 : 17.0;
-    if (s_tube_off != off) {
-        off = s_tube_off;
-        vkr_set_tube(s_vk, env && !off);
-        fprintf(stderr, "[TUBE] %s\n", env && !off ? "on" : "off");
+    /* Those were the GPU timer's readings, which were 384/625 of the real time until run 112 (vkr.c
+     * ts_period); the same limits in real ms: 22 -> 35.8, 17 -> 27.7, 10.5 -> 17.1, 8 -> 13.0, 30 -> 48.8,
+     * 25 -> 40.7. So the measure never left anything out: "the menus at 27 to 36 ms" were 44 to 59 real. */
+    {   /* handheld 60's GPU speed: on a change at once, else about once a second */
+        static int last_gpu = -1;
+        static unsigned gpu_tick;
+        int g = (s_dock_60 && !docked) | docked << 1;
+        if (g != last_gpu || ++gpu_tick % 60 == 0) {
+            gpu_follow(s_dock_60 && !docked, docked, g != last_gpu ? (s_dock_60 && !docked ? "handheld 60" : docked ? "docked" : "handheld 30") : "check");
+            last_gpu = g;
+        }
     }
+    s_gpu_full = s_dock_60 ? 17.1 : docked ? 48.8 : 35.8;
+    s_gpu_room = s_dock_60 ? 13.0 : docked ? 40.7 : 27.7;
     dock_follow(win_w, win_h, &lines);
 }
 #endif

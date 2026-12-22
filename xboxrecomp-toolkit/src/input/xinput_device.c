@@ -334,14 +334,30 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
     }
 #endif
 
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_A] =
-        SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_A) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_B] =
-        SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_B) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_X] =
-        SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_X) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_Y] =
-        SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_Y) ? 255 : 0;
+    {
+        /* The face buttons go by place, as on an Xbox pad: on the Switch the Xbox A is the bottom button (the
+         * Switch's B). h2nx: H2NX_SWITCH_BUTTONS=1 (the settings page's "Buttons: Switch positions") goes by
+         * the Switch's labels instead: its A is the Xbox A, B is B, X is X and Y is Y. On other platforms
+         * an Xbox-style pad's places and labels already agree, so nothing changes there. */
+        SDL_GameControllerButton fa = SDL_CONTROLLER_BUTTON_A, fb = SDL_CONTROLLER_BUTTON_B;
+        SDL_GameControllerButton fx = SDL_CONTROLLER_BUTTON_X, fy = SDL_CONTROLLER_BUTTON_Y;
+#if defined(__SWITCH__)
+        /* the settings page's row, read at each pad read so a change applies at the next press */
+        extern const char *h2nx_settings_switch(const char *key) __attribute__((weak));
+        const char *v = h2nx_settings_switch ? h2nx_settings_switch("H2NX_SWITCH_BUTTONS")
+                                             : getenv("H2NX_SWITCH_BUTTONS");
+        if (v && v[0] == '1') {
+            fa = SDL_CONTROLLER_BUTTON_B;
+            fb = SDL_CONTROLLER_BUTTON_A;
+            fx = SDL_CONTROLLER_BUTTON_Y;
+            fy = SDL_CONTROLLER_BUTTON_X;
+        }
+#endif
+        pState->Gamepad.bAnalogButtons[XBOX_BUTTON_A] = SDL_GameControllerGetButton(c, fa) ? 255 : 0;
+        pState->Gamepad.bAnalogButtons[XBOX_BUTTON_B] = SDL_GameControllerGetButton(c, fb) ? 255 : 0;
+        pState->Gamepad.bAnalogButtons[XBOX_BUTTON_X] = SDL_GameControllerGetButton(c, fx) ? 255 : 0;
+        pState->Gamepad.bAnalogButtons[XBOX_BUTTON_Y] = SDL_GameControllerGetButton(c, fy) ? 255 : 0;
+    }
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_BLACK] =
         SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) ? 255 : 0;
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_WHITE] =

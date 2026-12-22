@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "nx.h"
+#include "h2nx_settings.h"
 
 static char s_dir[512] = "sdmc:/switch/h2nx";
 static int s_nxlink = -1;
@@ -219,7 +220,7 @@ void h2nx_switch_language(void)
     int xbox = 1;
     const char *name = "another (English)";
     if (getenv("RECOMP_XC_LANGUAGE")) {
-        fprintf(stderr, "[BOOT] language: RECOMP_XC_LANGUAGE=%s from h2nx env.txt\n", getenv("RECOMP_XC_LANGUAGE"));
+        fprintf(stderr, "[BOOT] language: RECOMP_XC_LANGUAGE=%s from the settings\n", getenv("RECOMP_XC_LANGUAGE"));
         return;
     }
     if (R_FAILED(setInitialize()))
@@ -251,6 +252,8 @@ void h2nx_switch_init(int argc, char **argv)
     fprintf(stderr, "=== h2nx on the Switch: %s (%s) ===\n", s_dir,
             s_nxlink ? "log to nxlink" : "log to h2nx.log");
     env_file();
+    /* the in-game h2nx Settings page's file, under what h2nx env.txt set */
+    h2nx_settings_start(s_dir);
     /* no dimming or auto-sleep while the game runs (no touch or button
      * press reaches the system while a pad is all that is used) */
     appletSetMediaPlaybackState(true);

@@ -43,7 +43,8 @@ if [ ! -f "$BUILD/CMakeCache.txt" ]; then
 fi
 # shaders built by another compiler are built again: an old glslc made a first
 # start take minutes, and changing the compiler alone does not rebuild them
-SC="$({ glslc --version 2>/dev/null || glslangValidator --version 2>/dev/null; } | head -1)"
+# (sed, not head: head may close the pipe while glslc still writes, and pipefail then ends the build)
+SC="$({ glslc --version 2>/dev/null || glslangValidator --version 2>/dev/null; } | sed -n 1p)"
 if [ "$(cat "$BUILD/shader-compiler.txt" 2>/dev/null)" != "$SC" ]; then
     rm -f "$BUILD"/vk/vkr_gen/*.spv "$BUILD"/vk/vkr_gen/*_spv.h
     printf '%s\n' "$SC" > "$BUILD/shader-compiler.txt"

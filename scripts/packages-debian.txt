@@ -18,6 +18,7 @@ glslang-tools
 spirv-tools
 libsdl2-dev
 libssl-dev
+zlib1g-dev
 libepoxy-dev
 libvulkan-dev
 libdrm2

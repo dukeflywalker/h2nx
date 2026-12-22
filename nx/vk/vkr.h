@@ -39,6 +39,7 @@ typedef struct {
     int      depth_test, depth_write;
     uint32_t depth_func;            /* 0x200 NEVER .. 0x207 ALWAYS */
     int      w_buffer;              /* depth = clip w (W-buffering), not z */
+    float    wclip_min;             /* h2nx: SET_CLIP_MIN as the title set it (vkr.c near_draw) */
     /* h2nx: SET_CLIP_MIN/MAX as clip planes (SET_ZMIN_MAX_CONTROL CULL):
      * clip_mode 0 none, 1 in clip w (the title w-buffers), 2 in screen z */
     int      clip_mode;
@@ -199,13 +200,14 @@ void vkr_set_hold(VkrContext *c, int hold);
 void vkr_set_pillarbox(VkrContext *c, int on);
 /* h2nx: 1: the picture fills the screen whatever its shape (a 16:9 television) */
 void vkr_set_present_fill(VkrContext *c, int on);
-/* h2nx: the picture as a tube television shows it, where the window has 720 lines or more (vkr.c tube_record);
- * whether frames go to the screen through a swapchain (vkr_set_display does nothing before); a test's picture of it. */
-void vkr_set_tube(VkrContext *c, int on);
+/* h2nx: the picture through a CRT style (third_party/crt/styles.txt token; NULL or "": the plain picture), its
+ * handheld or docked preset (vkr.c crt_ready); whether frames go to the screen through a swapchain (vkr_set_display
+ * does nothing before); a test's picture of the style (desktop). */
+void vkr_set_crt(VkrContext *c, const char *token, int docked);
 int  vkr_presenting(const VkrContext *c);
 int  vkr_warm_progress(VkrContext *c, uint32_t *done, uint32_t *total);   /* h2nx: see vkr.c */
 int  vkr_pcache_write_whole(VkrContext *c);   /* h2nx: the shader cache tool, see vkr.c */
-void vkr_tube_shot(VkrContext *c, const char *path, uint32_t W, uint32_t H);
+void vkr_crt_shot(VkrContext *c, const char *path, uint32_t W, uint32_t H);
 double vkr_gpu_ms(VkrContext *c, double *worst, unsigned *frames);
 /* Target shape, width / height (> 4:3 = widescreen); applies at the next
  * vkr_set_target. */
@@ -215,6 +217,7 @@ void vkr_set_aspect(VkrContext *c, float aspect);
  * 1280x720). 1 if anything changed. */
 int vkr_set_display(VkrContext *c, uint32_t win_w, uint32_t win_h, float scale);
 int vkr_set_display_xy(VkrContext *c, uint32_t win_w, uint32_t win_h, float scale_x, float scale);   /* h2nx */
+void vkr_set_knock(VkrContext *c, int mode);   /* h2nx test: H2NX_TEST_KNOCK (vkr.c) */
 uint32_t vkr_width(const VkrContext *c);
 uint32_t vkr_height(const VkrContext *c);
 

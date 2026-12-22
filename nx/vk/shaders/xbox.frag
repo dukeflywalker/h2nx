@@ -41,6 +41,12 @@ layout(set = 0, binding = 4, std140) uniform RC {
     vec4 bump_mat[4];               /* h2nx: per stage m00 m01 m10 m11 */
     vec4 bump_so[4];                /* per stage: x scale, y offset */
     uvec4 misc2;                    /* x: SET_SHADER_OTHER_STAGE_INPUT */
+    /* h2nx: factor0[0..7], factor1[0..7], final_c0, final_c1 as unpack_argb
+     * would make them, unpacked on the CPU (vkr.c ubo_commit): in the
+     * shader each cost three instructions a channel, one a quarter-rate
+     * conversion, ~84 in the heaviest pixel shaders (run 137). */
+    vec4 factorf[16];
+    vec4 finalcf[2];
 } rc;
 
 layout(push_constant) uniform PC {
@@ -277,10 +283,19 @@ vec3 dotmap(int st, vec4 c)
 }
 
 /* The stage an indirect stage reads: stage 1 reads stage 0, stages 2 and 3
- * the one SET_SHADER_OTHER_STAGE_INPUT names. */
+ * the one SET_SHADER_OTHER_STAGE_INPUT names. h2nx: specialized (S37 bits
+ * 24-25 stage 2's, 26-27 stage 3's; vkr.c spec_words) so the result arrays
+ * are indexed by a constant: read from the uniform, the index put them in
+ * scratch memory, 64-128 bytes a pixel through the GPU's memory for 26 of
+ * the game's pipelines (gpubench 3: 256 bytes took 8.5 ms over 854x480
+ * against 0.1). */
 uint input_of(int st)
 {
-    return st <= 1 ? 0u : min((rc.misc2.x >> (st == 2 ? 16u : 20u)) & 15u, 3u);
+    if (st <= 1)
+        return 0u;
+    if (SPEC != 0u)
+        return (S37 >> (st == 2 ? 24u : 26u)) & 3u;
+    return min((rc.misc2.x >> (st == 2 ? 16u : 20u)) & 15u, 3u);
 }
 
 /* One stage's contribution by its SHADER_STAGE_PROGRAM mode (psh.c).
@@ -369,8 +384,8 @@ void rc_stage(uint s, uint flags)
     uint icw = color_icw(s), ocw = color_ocw(s);
     uint aicw = alpha_icw(s), aocw = alpha_ocw(s);
     uint fl = ocw >> 12, afl = aocw >> 12;
-    R[1] = unpack_argb(U(rc.factor0, (flags & 0x010u) != 0u ? s : 0u));
-    R[2] = unpack_argb(U(rc.factor1, (flags & 0x100u) != 0u ? s : 0u));
+    R[1] = rc.factorf[(flags & 0x010u) != 0u ? s : 0u];
+    R[2] = rc.factorf[8u + ((flags & 0x100u) != 0u ? s : 0u)];
     bool mux_cd = (flags & 1u) != 0u ? R[12].a >= 0.5
                                      : ((int(R[12].a * 255.0) & 1) != 0);
 
@@ -403,6 +418,21 @@ void rc_stage(uint s, uint flags)
     if (a3 != 0u) R[a3].a = ams;
     R[0] = vec4(0.0);
 }
+
+#ifdef W_DEPTH
+/* The depth this variant writes. w_scale > 0: the NV2A's linear w-buffer (H2VK_WBUF_FRAG=1).
+ * w_scale < 0, -B (vkr.c near_draw): Halo 2's first-person objects, which come closer than
+ * the world's near clip B; from w = B on, the world's own 1 - (B-1)/w, so they still meet
+ * walls where they should, and below B, w / B^2 (0..1/B, a range the world leaves free). */
+float w_depth()
+{
+    float w = 1.0 / gl_FragCoord.w;
+    if (pc.w_scale >= 0.0)
+        return clamp(pc.w_scale * w, 0.0, 1.0);
+    float b = -pc.w_scale;
+    return clamp(w >= b ? 1.0 - (b - 1.0) / w : w / (b * b), 0.0, 1.0);
+}
+#endif
 
 void main()
 {
@@ -460,8 +490,8 @@ void main()
 
         if (final0() != 0u || final1() != 0u) {
             uint f0 = final0(), f1 = final1(), ff = f1 & 255u;
-            R[1] = unpack_argb(rc.final_w.z);
-            R[2] = unpack_argb(rc.final_w.w);
+            R[1] = rc.finalcf[0];
+            R[2] = rc.finalcf[1];
             vec3 a = (ff & 0x40u) != 0u ? 1.0 - R[5].rgb : R[5].rgb;
             vec3 b = (ff & 0x20u) != 0u ? 1.0 - R[12].rgb : R[12].rgb;
             R[14] = vec4((ff & 0x80u) != 0u ? clamp(a + b, 0.0, 1.0) : a + b, 0.0);
@@ -495,7 +525,7 @@ void main()
             out_color.a = float(pc.tag) / 255.0;
 #endif
 #ifdef W_DEPTH
-            gl_FragDepth = clamp(pc.w_scale / gl_FragCoord.w, 0.0, 1.0);
+            gl_FragDepth = w_depth();
 #endif
             return;
         }
@@ -524,6 +554,6 @@ void main()
      * (xbox_frag_wdepth, W-buffered draws) writes depth: a shader that does
      * turns off the GPU's early depth test, and every hidden pixel of every
      * draw was shaded -- a quarter of the GPU time at 5120x1440. */
-    gl_FragDepth = clamp(pc.w_scale / gl_FragCoord.w, 0.0, 1.0);
+    gl_FragDepth = w_depth();
 #endif
 }

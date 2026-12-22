@@ -4,7 +4,7 @@
 
 ![The Scarab in Outskirts](docs/images/scarab.jpg)
 
-**Version 1.0.4** is out: [download h2nx Setup for Windows](../../releases/latest).
+**Version 1.1.0** is out: [download h2nx Setup for Windows](../../releases/latest).
 
 **No Halo 2 files are included.** You make the port yourself on your computer, from your own copy of the game. On Windows, a setup program does all of it: pick your disc image and your Switch, and press Install.
 
@@ -17,6 +17,9 @@
 - **Real 16:9 widescreen**, without a stretched HUD.
 - **No shader stutter, and no long first start.** The game's graphics are prepared on your computer while it's made, so the Switch starts it in seconds, even the first time, and levels play smoothly from the start.
 - **Split-screen multiplayer** with a second controller.
+- **Settings inside the game.** Open **h2nx Settings** from the main menu or the pause menu to change the frame rate, resolution, button layout, language and more. No text files needed.
+- **Five CRT looks**, if you miss your old tube TV. They're off unless you turn them on.
+- **60 fps handheld in the campaign.** *(Experimental, off by default.)* Big fights still dip, and the battery runs down sooner.
 - **The original sound effects**, like reverb and radio voices.
 - **Saves and checkpoints.**
 

@@ -66,9 +66,13 @@ if(VKR_GEN_FROM AND NOT NINTENDO_SWITCH)
     if(NOT EXISTS "${VKR_GEN_FROM}/pipe_list_gen.h")
         message(FATAL_ERROR "VKR_GEN_FROM=${VKR_GEN_FROM} has no generated shaders")
     endif()
-    add_library(vkr STATIC vkr.c)
+    enable_language(ASM)
+    find_package(ZLIB REQUIRED)
+    set_source_files_properties(crt_pack.S PROPERTIES OBJECT_DEPENDS "${VKR_GEN_FROM}/crt.pack"
+                                COMPILE_OPTIONS "-Wa,-I${VKR_GEN_FROM}")
+    add_library(vkr STATIC vkr.c crt_chain.c crt_pack.S)
     target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN_FROM}")
-    target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
+    target_link_libraries(vkr PUBLIC Vulkan::Vulkan ZLIB::ZLIB m)
     add_executable(vkr_make_cache vkr_make_cache.c)
     target_link_libraries(vkr_make_cache PRIVATE vkr)
     target_sources(vkr_make_cache PRIVATE ../log.c)
@@ -142,11 +146,7 @@ vkr_shader(frag crt)
 vkr_shader(frag scene)
 # Switch: the frame onto the swapchain image (gamma ramp, FPS overlay)
 vkr_shader(frag present)
-vkr_shader(frag tube)           # h2nx: the tube television (docked)
-vkr_shader(frag tube_hd)
-vkr_shader(frag tube_sig)
-vkr_shader(frag tube_down)
-vkr_shader(frag tube_up)
+vkr_shader(frag crt_in)         # h2nx: a CRT style's Original (crt_chain.c)
 vkr_shader(frag speedlines)
 # with MSAA the depth it reads is multisampled
 vkr_shader_variant(frag scene scene_frag_ms MS_DEPTH)
@@ -254,26 +254,82 @@ else()
          "#define SPEC_FRAG_N 0u\nstatic const struct { uint32_t module, off, len, spec[39]; } k_spec_frag[1];\nstatic const uint32_t k_spec_frag_code[1];\n")
 endif()
 
-add_library(vkr STATIC vkr.c ${VKR_HEADERS})
+# h2nx: the CRT styles (third_party/crt): RetroArch presets baked by
+# scripts/crt_bake.py into one pack, which crt_pack.S links in for
+# crt_chain.c. Without Python or glslc: a pack of no styles.
+set(CRT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/crt")
+set(CRT_BAKE "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/crt_bake.py")
+set(CRT_PACK "${VKR_GEN}/crt.pack")
+if(GLSLC)
+    set(_crt_glslc "${GLSLC}")
+else()
+    set(_crt_glslc "${GLSLANGVALIDATOR}")
+endif()
+if(Python3_FOUND AND _crt_glslc)
+    execute_process(COMMAND ${Python3_EXECUTABLE} -I "${CRT_BAKE}" --root "${CRT_DIR}" --list-files
+                    OUTPUT_VARIABLE _crt_list RESULT_VARIABLE _crt_rc)
+    if(NOT _crt_rc EQUAL 0)
+        message(FATAL_ERROR "scripts/crt_bake.py --list-files failed")
+    endif()
+    string(STRIP "${_crt_list}" _crt_list)
+    string(REPLACE "\n" ";" _crt_list "${_crt_list}")
+    set(_crt_deps "")
+    foreach(f IN LISTS _crt_list)
+        list(APPEND _crt_deps "${CRT_DIR}/${f}")
+    endforeach()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CRT_DIR}/styles.txt")
+    add_custom_command(
+        OUTPUT "${CRT_PACK}"
+        COMMAND ${Python3_EXECUTABLE} -I "${CRT_BAKE}" --root "${CRT_DIR}" --glslc "${_crt_glslc}"
+                --out "${CRT_PACK}"
+        DEPENDS ${_crt_deps} "${CRT_BAKE}"
+        COMMENT "Baking the CRT styles"
+        VERBATIM)
+else()
+    message(WARNING "Python or glslc missing: the build has no CRT styles")
+    file(WRITE "${CRT_PACK}" "H2CRTPK1")
+endif()
+enable_language(ASM)
+set_source_files_properties(crt_pack.S PROPERTIES OBJECT_DEPENDS "${CRT_PACK}" COMPILE_OPTIONS "-Wa,-I${VKR_GEN}")
+add_library(vkr STATIC vkr.c crt_chain.c crt_pack.S ${VKR_HEADERS} "${CRT_PACK}")
 # vkr_backend.c is added by the game build (needs the toolkit headers).
 target_include_directories(vkr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${VKR_GEN}")
 if(NINTENDO_SWITCH)
     # the package's own list in one link group ($<LINK_GROUP> is not available
     # to C targets with this toolchain), and the ICD entry points kept
     target_include_directories(vkr PUBLIC ${Vulkan_INCLUDE_DIRS})
+    # zlib (crt_chain.c's lookup textures): the header from portlibs, the
+    # library the one NVK already links (z)
+    find_path(CRT_ZLIB_INCLUDE zlib.h HINTS "$ENV{DEVKITPRO}/portlibs/switch/include")
+    if(NOT CRT_ZLIB_INCLUDE)
+        message(FATAL_ERROR "no zlib.h for the Switch (devkitPro portlibs switch-zlib)")
+    endif()
+    target_include_directories(vkr PRIVATE "${CRT_ZLIB_INCLUDE}")
     target_link_libraries(vkr PUBLIC
-        -Wl,--start-group ${_VULKAN_SWITCH_LIBRARIES} -Wl,--end-group nx stdc++ m
+        -Wl,--start-group ${_VULKAN_SWITCH_LIBRARIES} -Wl,--end-group z nx stdc++ m
         -Wl,-u,vk_icdGetInstanceProcAddr -Wl,-u,vk_icdNegotiateLoaderICDInterfaceVersion -pthread)
     return()   # no selftest on the console
 endif()
-target_link_libraries(vkr PUBLIC Vulkan::Vulkan)
+find_package(ZLIB REQUIRED)
+target_link_libraries(vkr PUBLIC Vulkan::Vulkan ZLIB::ZLIB m)
 
 add_executable(vkr_selftest vkr_selftest.c)
 target_link_libraries(vkr_selftest PRIVATE vkr)
 target_sources(vkr_selftest PRIVATE ../log.c)   # vkr.c logs through log_msg
+
+# h2nx: the lighting buffer's size and shared depth (vkr_offscreen_test.c)
+add_executable(vkr_offscreen_test vkr_offscreen_test.c)
+target_link_libraries(vkr_offscreen_test PRIVATE vkr)
+target_sources(vkr_offscreen_test PRIVATE ../log.c)
 
 # h2nx: the console's pipeline cache made on the PC (vkr_make_cache.c,
 # scripts/make-shader-cache.sh)
 add_executable(vkr_make_cache vkr_make_cache.c)
 target_link_libraries(vkr_make_cache PRIVATE vkr)
 target_sources(vkr_make_cache PRIVATE ../log.c)
+
+# h2nx: the CRT player on a still picture, to compare with librashader
+# (scripts/crt-check.sh)
+add_executable(crt_still tools/crt_still.c)
+target_link_libraries(crt_still PRIVATE vkr)
+target_sources(crt_still PRIVATE ../log.c)

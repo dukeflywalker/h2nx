@@ -274,7 +274,7 @@ static int program_extent(const Nv2aXVsBatch *b, Extent *e)
  * that means the game drew its scene again: start over. */
 enum { SIDE_NONE, SIDE_MID, SIDE_LEFT, SIDE_RIGHT };
 #define PIECES 256
-static struct Piece { float lo, hi, top, bot; int side; } s_piece[PIECES];
+static struct Piece { float lo, hi, top, bot, cl, cw; int side; } s_piece[PIECES];
 static uint32_t s_hud_flip;
 static int s_hud_menu, s_hud_moved, s_playing, s_pieces;
 
@@ -338,13 +338,16 @@ static int hud_side(const Extent *e, float cl, float cw)
         float over = fminf(e->bot, p->bot) - fmaxf(e->top, p->top);
         float high = fminf(e->bot - e->top, p->bot - p->top);
         float gap = fmaxf(e->lo, p->lo) - fminf(e->hi, p->hi);  /* across: < 0, they overlap */
-        if (over >= 0.3f * high && over > 0.0f && gap <= (e->lo > p->lo ? 12.0f : 3.0f))
+        /* only within one area: in split screen the bar between the two views, drawn across the whole
+         * screen, touches the right player's HUD and went with it to the screen's left edge (seen on the
+         * console, 2026-12-20, co-op) */
+        if (p->cl == cl && p->cw == cw && over >= 0.3f * high && over > 0.0f && gap <= (e->lo > p->lo ? 12.0f : 3.0f))
             side = p->side;
     }
     if (side == SIDE_NONE)
         side = mid < cw / 3.0f ? SIDE_LEFT : mid > cw * 2.0f / 3.0f ? SIDE_RIGHT : SIDE_MID;
     if (s_pieces < PIECES)
-        s_piece[s_pieces++] = (struct Piece){ e->lo, e->hi, e->top, e->bot, side };
+        s_piece[s_pieces++] = (struct Piece){ e->lo, e->hi, e->top, e->bot, cl, cw, side };
     if (side != SIDE_MID)
         s_hud_moved = 1;
     return side;

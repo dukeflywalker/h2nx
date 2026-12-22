@@ -23,6 +23,7 @@
 #include "kernel/guest_ptr.h"   /* XBOX_HOST */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "nx.h"
@@ -123,7 +124,16 @@ int g_h2_in_live;
 void h2_diag_frame(void) {}
 
 /* ── diagnostics, mouse, account ───────────────────────────── */
-void h2_diag_screen(uint32_t id, uint32_t arg2) { (void)id; (void)arg2; }
+/* H2NX_SCREEN_LOG=1 (tests, scripts/menu-check.sh): a line per menu screen made, its id */
+void h2_diag_screen(uint32_t id, uint32_t arg2)
+{
+    static int on = -1;
+    (void)arg2;
+    if (on < 0)
+        on = getenv("H2NX_SCREEN_LOG") && *getenv("H2NX_SCREEN_LOG") == '1';
+    if (on)
+        fprintf(stderr, "[SCREEN] %u\n", (unsigned)id);
+}
 void h2_mouse_live_menu(int live) { (void)live; }
 void sub_0018A300_enter(void) {}
 void (*h2_account_kernel_override(uint32_t xbox_va))(void) { (void)xbox_va; return NULL; }

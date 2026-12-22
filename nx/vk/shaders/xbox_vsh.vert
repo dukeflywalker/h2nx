@@ -8,6 +8,7 @@
 
 layout(std430, set = 0, binding = 5) readonly buffer F { vec4 f[]; };
 layout(std430, set = 0, binding = 5) readonly buffer U { uvec4 u[]; };
+layout(std430, set = 0, binding = 5) readonly buffer W { uint w32[]; };   /* h2nx: raw32's words */
 
 layout(push_constant) uniform PC {
     vec2 inv_size;      /* 1 / render target size in pixels */
@@ -71,60 +72,113 @@ int a0;
  * constants. The decoding is nv2a_pb_exec.c's fetch_inputs_plan. */
 vec4 IN[16];
 
-uint raw32(uint b)                      /* 4 bytes at any byte offset */
+/* h2nx: the inputs the program reads, a bit each (tools/gen_vsh_shaders.py
+ * defines it for a compiled program: its source words that read v0..v15).
+ * The others are never decoded: each input's decoding is ~200 instructions
+ * for every format it may come in, and a compiled program that decoded all
+ * 16 was ~3,900 instructions, which the GPU fetched anew at every change of
+ * vertex shader (docs/SWITCH.md, runs 115-117). */
+#ifndef VSH_USED
+#define VSH_USED 0xFFFFu
+#endif
+
+/* h2nx: the inputs decoded without a branch. Each test here was a branch,
+ * and on the Switch's GPU a branch costs four or five instructions of its
+ * own and a long stall: the decoding of 16 inputs in 7 formats came to
+ * thousands of instructions a program, fetched anew at every change of
+ * vertex shader (docs/SWITCH.md, runs 115-117). Now every read is made and
+ * the format's result picked: an input's 20 bytes are read whatever its
+ * format, and a row-format vertex reads all its used rows, which may lie up
+ * to 240 bytes past the draw's data (vkr.c pads the buffer, VKR_READ_PAD).
+ * The values are the same as the branching version's, to the bit. */
+/* h2nx: the inputs' formats as specialization constants (vkr.c vsig_of,
+ * key words 47-50): a compiled program built for a draw's own formats
+ * decodes each input one way, about half its instructions (docs/SWITCH.md,
+ * run 140). VSIG0-2 hold inputs 0-14, five to a word, 6 bits each: the kind
+ * (0 the header's constant, 1 none -- past the draw's inputs, 2-7 as
+ * below) and from bit 3 the component count; VSIG3 input 15 in bits 0-5,
+ * bit 30 every read input on a 4-byte boundary, bit 31 on. Off (0): the
+ * formats from the header, as before. */
+layout(constant_id = 300) const uint VSIG0 = 0u;
+layout(constant_id = 301) const uint VSIG1 = 0u;
+layout(constant_id = 302) const uint VSIG2 = 0u;
+layout(constant_id = 303) const uint VSIG3 = 0u;
+
+uint vsig(uint k)
 {
-    uint w = b >> 2, sh = (b & 3u) * 8u;
-    uint lo = u[w >> 2][w & 3u];
-    if (sh == 0u)
-        return lo;
-    w += 1u;
-    return (lo >> sh) | (u[w >> 2][w & 3u] << (32u - sh));
+    uint w = VSIG3;
+    if (k < 5u) w = VSIG0;
+    else if (k < 10u) w = VSIG1;
+    else if (k < 15u) w = VSIG2;
+    return (w >> ((k % 5u) * 6u)) & 63u;
+}
+
+uint funnel(uint lo, uint hi, uint sh)  /* the 4 bytes sh bits into lo:hi */
+{
+    /* mix(), not ?: -- glslang makes a branch of ?: when an operand is an expression */
+    return mix((lo >> sh) | (hi << (32u - sh)), lo, sh == 0u);
 }
 
 void load_inputs()
 {
-    if ((pc.nin & 0x80000000u) == 0u) {
+    const bool sig_on = (VSIG3 & 0x80000000u) != 0u;
+    if (!sig_on && (pc.nin & 0x80000000u) == 0u) {
         uint vbase = pc.in_base + uint(gl_VertexIndex) * pc.nin;
         for (uint k = 0u; k < 16u; k++)
-            IN[k] = k < pc.nin ? f[vbase + k] : vec4(0.0);
+            if ((VSH_USED & (1u << k)) != 0u) {
+                vec4 v = f[vbase + k];
+                IN[k] = mix(vec4(0.0), v, bvec4(k < pc.nin));
+            } else
+                IN[k] = vec4(0.0);
         return;
     }
     uint H = pc.in_base;
     uint nin = u[H + 8u].x;
     uint base = (pc.nin & 0x7FFFFFFFu) * 16u;
+    const vec4 dflt = vec4(0.0, 0.0, 0.0, 1.0);
     for (uint k = 0u; k < 16u; k++) {
-        vec4 d = vec4(0.0, 0.0, 0.0, 1.0);
-        if (k >= nin) {
+        if ((VSH_USED & (1u << k)) == 0u) {
             IN[k] = vec4(0.0);
             continue;
         }
         uint fm = u[H + (k >> 2)][k & 3u];
         uint kind = fm & 15u, n = (fm >> 4) & 7u;
-        uint b = base + u[H + 4u + (k >> 2)][k & 3u] + uint(gl_VertexIndex) * (fm >> 8);
-        if (kind == 0u) {
-            d = f[H + 9u + k];
-        } else if (kind == 2u) {
-            uint c = raw32(b);
-            d = vec4(float((c >> 16) & 255u), float((c >> 8) & 255u), float(c & 255u), float(c >> 24)) / 255.0;
-        } else if (kind == 3u) {
-            for (uint i = 0u; i < n && i < 4u; i++)
-                d[i] = uintBitsToFloat(raw32(b + 4u * i));
-        } else if (kind == 4u) {
-            uint c = raw32(b);
-            for (uint i = 0u; i < n && i < 4u; i++)
-                d[i] = float((c >> (8u * i)) & 255u) / 255.0;
-        } else if (kind == 5u || kind == 6u) {
-            for (uint i = 0u; i < n && i < 4u; i++) {
-                int v = int(raw32(b + 2u * i) << 16) >> 16;
-                d[i] = kind == 5u ? float(v) / 32767.0 : float(v);
-            }
-        } else if (kind == 7u) {
-            int v = int(raw32(b));
-            d.x = float((v << 21) >> 21) / 1023.0;
-            d.y = float((v << 10) >> 21) / 1023.0;
-            d.z = float(v >> 22) / 511.0;
+        if (sig_on) {
+            kind = vsig(k) & 7u;
+            n = vsig(k) >> 3;
         }
-        IN[k] = d;
+        uint b = base + u[H + 4u + (k >> 2)][k & 3u] + uint(gl_VertexIndex) * (fm >> 8);
+        uint w = b >> 2, sh = (b & 3u) * 8u;
+        if (sig_on && (VSIG3 & 0x40000000u) != 0u)
+            sh = 0u;
+        uint w0 = w32[w], w1 = w32[w + 1u], w2 = w32[w + 2u], w3 = w32[w + 3u], w4 = w32[w + 4u];
+        uint q0 = funnel(w0, w1, sh), q1 = funnel(w1, w2, sh);
+        uint q2 = funnel(w2, w3, sh), q3 = funnel(w3, w4, sh);
+        bvec4 has = lessThan(uvec4(0u, 1u, 2u, 3u), uvec4(n));     /* the components it gives */
+        /* 2: D3DCOLOR (B, G, R, A in memory order) */
+        vec4 r2 = vec4(float((q0 >> 16) & 255u), float((q0 >> 8) & 255u), float(q0 & 255u), float(q0 >> 24)) / 255.0;
+        /* 3: floats */
+        vec4 r3 = mix(dflt, uintBitsToFloat(uvec4(q0, q1, q2, q3)), has);
+        /* 4: unsigned bytes, normalized */
+        vec4 r4 = mix(dflt, vec4(float(q0 & 255u), float((q0 >> 8) & 255u), float((q0 >> 16) & 255u),
+                                 float(q0 >> 24)) / 255.0, has);
+        /* 5, 6: shorts, normalized or not */
+        vec4 sv = vec4(float(int(q0 << 16) >> 16), float(int(q0) >> 16), float(int(q1 << 16) >> 16), float(int(q1) >> 16));
+        vec4 r5 = mix(dflt, sv / 32767.0, has), r6 = mix(dflt, sv, has);
+        /* 7: NORMPACKED3 (11, 11, 10 bits) */
+        int v7 = int(q0);
+        vec4 r7 = vec4(float((v7 << 21) >> 21) / 1023.0, float((v7 << 10) >> 21) / 1023.0, float(v7 >> 22) / 511.0, 1.0);
+        /* 0: the constant value */
+        vec4 r0 = f[H + 9u + k];
+        vec4 d = dflt;
+        d = mix(d, r0, bvec4(kind == 0u)); d = mix(d, r2, bvec4(kind == 2u));
+        d = mix(d, r3, bvec4(kind == 3u)); d = mix(d, r4, bvec4(kind == 4u));
+        d = mix(d, r5, bvec4(kind == 5u)); d = mix(d, r6, bvec4(kind == 6u));
+        d = mix(d, r7, bvec4(kind == 7u));
+        if (sig_on)
+            IN[k] = kind == 1u ? vec4(0.0) : d;
+        else
+            IN[k] = mix(vec4(0.0), d, bvec4(k < nin));
     }
 }
 

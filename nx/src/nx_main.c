@@ -413,6 +413,19 @@ static int guest_boot(void)
     h2nx_content_sign();
     xbox_OhciInit();
     xbox_NvnetInit();
+    {   /* H2NX_TEST_SLOW_START=<ms> (test): start the game that much later than
+         * the controller port, as a slow SD card does (issue 2: 6.4 s making the
+         * cache maps). The pad must still arrive. */
+        const char *e = getenv("H2NX_TEST_SLOW_START");
+        int ms = e ? atoi(e) : 0;
+        if (ms > 0 && ms <= 60000) {
+            fprintf(stderr, "[BOOT] H2NX_TEST_SLOW_START: the game starts %d ms after the controller port\n", ms);
+            {
+                struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+                nanosleep(&ts, NULL);
+            }
+        }
+    }
 
     g_esp = XBOX_STACK_TOP;
     if (!recomp_dispatch_init())
@@ -450,6 +463,10 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
+    {   /* the in-game h2nx Settings page's file: H2NX_SETTINGS_FILE, else the working folder */
+        extern void h2nx_settings_start(const char *dir);
+        h2nx_settings_start(".");
+    }
 #endif
     single_vblank = getenv("RECOMP_HALO2_SINGLE_VBLANK");
     printf("=== h2nx: Halo 2 (TU 1.5), static recompilation ===\n");
@@ -461,6 +478,10 @@ int main(int argc, char **argv)
      * RECOMP_HALO2_INTERP=0/1 overrides (tests). */
     h2_interp_set_enabled(g_halo2_single_vblank);
     unlock_levels_setup();
+    {   /* H2NX_MEM_LIVE (desktop tests): nx_memlive.c */
+        extern void nx_memlive_start(void);
+        nx_memlive_start();
+    }
 
     /* upstream main.c's toolkit settings, unchanged */
     set_default("RECOMP_VBLANK", "paced");

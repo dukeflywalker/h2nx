@@ -854,3 +854,121 @@ patch(p37, "    _fa = (uint32_t)(MEM32(edi + 0x100)) & 0xFFFFFFFFu; _fb = (uint3
       "    _fa = (uint32_t)(MEM32(edi + 0x100)) & 0xFFFFFFFFu; _fb = (uint32_t)(eax) & 0xFFFFFFFFu;\n",
       "xbox_VblankAckNow();")
 patch(p37, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_VblankAckNow(void);\n", "void xbox_VblankAckNow(void);")
+
+# 38. The main menu's Settings list (sub_002BB9D6, retail 0x2b1cca, decomp c_class_232671): a third item, "h2nx
+# Settings" (nx/src/h2nx_menu.c). The game's own list has the switch for one (byte +0x220, read by get_item_count)
+# but never sets it, and makes its pool of items 2 long. The hook before the pool is made asks the host for the pool's
+# size (eax) and the switch. H2NX_MENU=0: as the game has it.
+p38 = find("void sub_002BB9D6(void)\n")
+patch(p38, "    PUSH32(esp, 0x002BBA37u); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "    eax = h2nx_settings_list_max(eax);   /* the h2nx Settings item (hand hook) */\n"
+      "    ST8(esi + 0x220, h2nx_settings_list_extended());\n"
+      "    PUSH32(esp, 0x002BBA37u); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "h2nx_settings_list_max(eax)")
+patch(p38, "#include <math.h>\n", "#include <math.h>\n\nuint32_t h2nx_settings_list_max(uint32_t game_max);\n"
+      "uint32_t h2nx_settings_list_extended(void);\n", "uint32_t h2nx_settings_list_extended(void);")
+
+# 39. The controller settings list (sub_002D2385, retail 0x2c84b8, decomp c_controller_settings_edit_list): the h2nx
+# Settings page is the game's Controller Settings screen with this list marked as the page's (nx/src/h2nx_menu.c).
+# The hook before the list's pool of items is made tells the host which list this is and asks for the pool's size
+# (eax): the page's rows when the page is being opened, else the game's 6.
+p39 = find("void sub_002D2385(void)\n")
+patch(p39, "    PUSH32(esp, 0x002D23E0u); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "    eax = h2nx_ctrl_list_rows(eax, esi);   /* the h2nx Settings page (hand hook) */\n"
+      "    PUSH32(esp, 0x002D23E0u); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "h2nx_ctrl_list_rows(eax, esi)")
+patch(p39, "#include <math.h>\n", "#include <math.h>\n\nuint32_t h2nx_ctrl_list_rows(uint32_t game_rows, uint32_t list);\n",
+      "uint32_t h2nx_ctrl_list_rows(uint32_t game_rows, uint32_t list);")
+
+# 40. A screen's select_pane (sub_00236EC4, retail 0x230427): the panes of the Settings screen follow its
+# focused row, and the h2nx Settings row (hand edit 38) has none, so the host adds that row's description
+# once the pane has been rebuilt (nx/src/h2nx_menu.c). select_pane is called directly from the list code
+# as well as through the screen's delegate, so the hook is in its body.
+p40 = find("void sub_00236EC4(void)\n")
+patch(p40, "    PUSH32(esp, 0x00236EE9u); RECOMP_ABI_CALL(0x002366A9u, sub_002366A9); /* call 0x002366A9 */\n",
+      "    PUSH32(esp, 0x00236EE9u); RECOMP_ABI_CALL(0x002366A9u, sub_002366A9); /* call 0x002366A9 */\n"
+      "    h2nx_pane_shown(edi);   /* the h2nx Settings row's description (hand hook) */\n",
+      "h2nx_pane_shown(edi)")
+patch(p40, "#include <math.h>\n", "#include <math.h>\n\nvoid h2nx_pane_shown(uint32_t screen);\n",
+      "void h2nx_pane_shown(uint32_t screen);")
+
+# 41. The in-game Settings list (sub_002BE5E2, retail 0x2b48c2, decomp c_mp_controller_settings_game_list; the
+# pause menu's Controller Settings, in the campaign and in multiplayer): a seventh item, "h2nx Settings", and in a
+# level the h2nx Settings page is another of these lists (nx/src/h2nx_menu.c; the main menu's page screen has no
+# layout there). The host gives the pool's size, and after the game's six items adds the rest. H2NX_MENU=0: as the
+# game has it.
+p41 = find("void sub_002BE5E2(void)\n")
+patch(p41, "    PUSH32(esp, 0x002BE63Eu); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "    eax = h2nx_ingame_list_rows(eax, esi);   /* the h2nx Settings item or page (hand hook) */\n"
+      "    PUSH32(esp, 0x002BE63Eu); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "h2nx_ingame_list_rows(eax, esi)")
+patch(p41, "    MEM16(ecx + eax * 4 + 2) = 5;\n    ecx = esi + 0x84;\n",
+      "    MEM16(ecx + eax * 4 + 2) = 5;\n"
+      "    h2nx_ingame_list_add(esi);   /* the h2nx Settings item (hand hook) */\n"
+      "    ecx = esi + 0x84;\n",
+      "h2nx_ingame_list_add(esi)")
+patch(p41, "#include <math.h>\n", "#include <math.h>\n\nvoid h2nx_ingame_list_add(uint32_t list);\n"
+      "uint32_t h2nx_ingame_list_rows(uint32_t game_rows, uint32_t list);\n", "void h2nx_ingame_list_add(uint32_t list);")
+
+# 42. The in-game Settings list's choose (sub_002BE74F, retail 0x2b4a4d): the host gives the load proc of the screen
+# to open. The h2nx Settings item opens the page as the game opens its own items' screens, in the list's own window
+# (another in-game Settings screen, its list marked as the page's); on the page, A changes the row and nothing opens
+# (0); the game's own items keep theirs. The host is told when the opening is over.
+p42 = find("void sub_002BE74F(void)\n")
+patch(p42, "loc_002BE7F7: ;\n    _fa = (uint32_t)(MEM32(ebp + -4)) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;\n",
+      "loc_002BE7F7: ;\n"
+      "    MEM32(ebp + -4) = h2nx_ingame_choose(esi, (uint32_t)(int32_t)SMEM16(edi + 2), MEM32(ebp + -4));"
+      "   /* the h2nx Settings item or page (hand hook) */\n"
+      "    _fa = (uint32_t)(MEM32(ebp + -4)) & 0xFFFFFFFFu; _fb = (uint32_t)(0) & 0xFFFFFFFFu;\n",
+      "h2nx_ingame_choose(")
+patch(p42, "loc_002BE83E: ;\n    POP32(esp, edi);\n    POP32(esp, ebx);\n",
+      "loc_002BE83E: ;\n    h2nx_page_open_done();   /* the h2nx Settings item (hand hook) */\n"
+      "    POP32(esp, edi);\n    POP32(esp, ebx);\n",
+      "h2nx_page_open_done()")
+patch(p42, "#include <math.h>\n", "#include <math.h>\n\nuint32_t h2nx_ingame_choose(uint32_t list, uint32_t item, uint32_t load);\n"
+      "void h2nx_page_open_done(void);\n", "void h2nx_page_open_done(void);")
+
+# 43. The campaign pause menu's list (sub_00238942, retail 0x231e88, decomp c_pause_game_list: Resume, Revert,
+# Restart Level, Controller Settings, Quit): a sixth item, "h2nx Settings" (nx/src/h2nx_menu.c). The host gives the
+# pool's size; the constructor makes a record for each, so the sixth is the h2nx Settings item. Its text and choose
+# are the host's (recomp_manual.c). H2NX_MENU=0: as the game has it.
+p43 = find("void sub_00238942(void)\n")
+patch(p43, "    PUSH32(esp, 0x0023899Du); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "    eax = h2nx_pause_list_rows(eax);   /* the h2nx Settings item (hand hook) */\n"
+      "    PUSH32(esp, 0x0023899Du); RECOMP_ABI_CALL(0x001A399Bu, sub_001A399B);",
+      "h2nx_pause_list_rows(eax)")
+patch(p43, "#include <math.h>\n", "#include <math.h>\n\nuint32_t h2nx_pause_list_rows(uint32_t game_rows);\n",
+      "uint32_t h2nx_pause_list_rows(uint32_t game_rows);")
+
+# 44. A view of the frame (sub_00229A90, retail 0x223080: its outer and inner rectangles and its camera; the view
+# builder's count at esp+0x74, and the grid of views, 2 shorts, at esp+0x70; the layout's slot, +0x78, holds the
+# view's span by then): once the game has filled the view and before it copies it, the
+# host may reshape it (nx/src/h2nx_split.c: two players side by side in widescreen, each view 4:3 across and a sixth
+# taller, in the middle of the screen). Only with H2NX_SPLIT set; else as the game has it.
+p44 = find("void sub_00229A90(void)\n")
+patch(p44, "\nloc_00229B9A: ;\n",
+      "\nloc_00229B9A: ;\n"
+      "    h2nx_split_view(ebp, MEM32(esp + 0x74), MEM32(esp + 0x70));   /* split screen's shape (hand hook) */\n",
+      "h2nx_split_view(ebp, MEM32(esp + 0x74)")
+patch(p44, "#include <math.h>\n", "#include <math.h>\n\nvoid h2nx_split_view(uint32_t rec, uint32_t count, uint32_t grid);\n",
+      "void h2nx_split_view(uint32_t rec, uint32_t count, uint32_t grid);")
+
+# 45. The frame's full-screen pass (sub_0002C770, retail 0x2c790): before its HUD (sub_0013F260, retail 0x13c780),
+# the host fills with black above and below the two views that hand edit 44 made shorter (nx/src/h2nx_split.c),
+# with the game's own rectangle fill, as its divider between the views is drawn.
+p45 = find("void sub_0002C770(void)\n")
+patch(p45, "    PUSH32(esp, 0x0002C853u); RECOMP_ABI_CALL(0x0013F260u, sub_0013F260);",
+      "    h2nx_split_fill();   /* black above and below split screen's views (hand hook) */\n"
+      "    PUSH32(esp, 0x0002C853u); RECOMP_ABI_CALL(0x0013F260u, sub_0013F260);",
+      "h2nx_split_fill();")
+patch(p45, "#include <math.h>\n", "#include <math.h>\n\nvoid h2nx_split_fill(void);\n", "void h2nx_split_fill(void);")
+
+# 46. The HUD's layout for the view being drawn (sub_0013D170, retail 0x13a690: 0 the whole screen, 1 half, 2 a
+# quarter, by the view's size): the views hand edit 44 made shorter are under 480 high and would get the quarter's
+# layout, without the rows of bullets in the magazine. They go the way of the game's own halves (nx/src/h2nx_split.c).
+p46 = find("void sub_0013D170(void)\n")
+patch(p46, "\nloc_0013D1A3: ;\n",
+      "\nloc_0013D1A3: ;\n"
+      "    if (h2nx_split_hud_half()) goto loc_0013D1AC;   /* split screen's shorter views are halves (hand hook) */\n",
+      "if (h2nx_split_hud_half()) goto loc_0013D1AC;")
+patch(p46, "#include <math.h>\n", "#include <math.h>\n\nint h2nx_split_hud_half(void);\n", "int h2nx_split_hud_half(void);")

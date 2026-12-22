@@ -1,0 +1,9 @@
+# The CRT styles on the h2nx Settings page, in its order (nx/src/h2nx_settings.c v_crt_style).
+# token|name|handheld preset|docked preset|handheld lines|docked lines
+# Paths are relative to this folder. Lines: the scanlines the style's filter is given (the game's picture is
+# scaled to them first), chosen in the CRT study (docs/superpowers/specs/2026-12-19-crt-styles-design.md).
+geom|Geom|shaders_slang/crt/crt-geom.slangp|shaders_slang/crt/crt-geom.slangp|360|540
+newpixie|Newpixie|shaders_slang/crt/newpixie-crt.slangp|shaders_slang/crt/newpixie-crt.slangp|240|270
+nobody|Nobody|shaders_slang/crt/crt-nobody.slangp|shaders_slang/crt/crt-nobody.slangp|240|270
+zfast|zfast|shaders_slang/crt/zfast-crt-geo.slangp|shaders_slang/crt/zfast-crt-geo.slangp|240|270
+royale|Royale|shaders_slang/crt/crt-royale.slangp|shaders_slang/crt/crt-royale.slangp|240|270

@@ -136,8 +136,26 @@ extern void h2_case_0005B0DD(void);
 extern void h2_case_0005B115(void);
 extern void h2_case_0005B182(void);
 
+/* The main menu's Settings list: its h2nx Settings item (nx/src/h2nx_menu.c). */
+extern void h2nx_menu_settings_v20(void);
+extern void h2nx_menu_settings_choose(void);
+extern void h2nx_menu_page_v20(void);
+extern void h2nx_menu_ingame_v20(void);
+extern void h2nx_menu_page_choose(void);
+extern void h2nx_menu_page_event(void);
+extern void h2nx_menu_pause_v20(void);
+extern void h2nx_menu_pause_choose(void);
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
+    if (xbox_va == 0x002BBA7Au) return h2nx_menu_settings_v20;     /* retail 0x2b1d6e */
+    if (xbox_va == 0x002BBAB5u) return h2nx_menu_settings_choose;  /* retail 0x2b1da9 */
+    if (xbox_va == 0x002D2415u) return h2nx_menu_page_v20;         /* the page: retail 0x2c8548 */
+    if (xbox_va == 0x002BE6E8u) return h2nx_menu_ingame_v20;       /* the pause menu's Settings: retail 0x2b49e6 */
+    if (xbox_va == 0x002D25E6u) return h2nx_menu_page_choose;      /* retail 0x2c8719 */
+    if (xbox_va == 0x0025535Eu) return h2nx_menu_page_event;       /* every list's events, retail 0x24c024 */
+    if (xbox_va == 0x002389F0u) return h2nx_menu_pause_v20;        /* the campaign pause menu: retail 0x231f6c */
+    if (xbox_va == 0x00238A67u) return h2nx_menu_pause_choose;     /* retail 0x231fe3 */
     if (xbox_va == 0x0005B0DDu) return h2_case_0005B0DD;   /* switch at 0x5B0D6, state 3 */
     if (xbox_va == 0x0005B115u) return h2_case_0005B115;   /* state 8 */
     if (xbox_va == 0x0005B182u) return h2_case_0005B182;   /* state 10 */

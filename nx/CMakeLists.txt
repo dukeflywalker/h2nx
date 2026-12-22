@@ -142,11 +142,44 @@ if(NOT H2_GEN_SOURCES)
     message(FATAL_ERROR "No generated code in ${H2NX_GEN_DIR}: run scripts/lift.sh first")
 endif()
 
+# The h2nx Settings picture: assets/settings-picture's PNG as the game's
+# texture (scripts/picture_bake.py), linked in by src/picture_pack.S. Without
+# Python: an empty one, and no picture.
+find_package(Python3 COMPONENTS Interpreter)
+set(H2NX_PICTURE_DIR "${CMAKE_BINARY_DIR}/picture")
+set(H2NX_PICTURE_BIN "${H2NX_PICTURE_DIR}/settings-picture.bin")
+set(H2NX_PICTURE_PNG "${CMAKE_CURRENT_SOURCE_DIR}/../assets/settings-picture/settings-picture.png")
+file(MAKE_DIRECTORY "${H2NX_PICTURE_DIR}")
+if(Python3_FOUND)
+    add_custom_command(
+        OUTPUT "${H2NX_PICTURE_BIN}"
+        COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/picture_bake.py"
+                --png "${H2NX_PICTURE_PNG}" --out "${H2NX_PICTURE_BIN}"
+        DEPENDS "${H2NX_PICTURE_PNG}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/picture_bake.py"
+        COMMENT "Baking the settings picture"
+        VERBATIM)
+else()
+    message(WARNING "Python missing: the build has no h2nx Settings picture")
+    file(WRITE "${H2NX_PICTURE_BIN}" "")
+endif()
+enable_language(ASM)
+set_source_files_properties(src/picture_pack.S PROPERTIES OBJECT_DEPENDS "${H2NX_PICTURE_BIN}"
+                            COMPILE_OPTIONS "-Wa,-I${H2NX_PICTURE_DIR}")
+
 add_executable(h2nx
     ${H2NX_GUEST_REGS_SOURCES}
+    src/picture_pack.S
+    "${H2NX_PICTURE_BIN}"
     src/nx_main.c
     src/nx_hooks.c
     src/nx_snap.c
+    src/nx_memlive.c
+    src/h2nx_settings.c
+    src/h2nx_clock.c
+    src/h2nx_guest.c
+    src/h2nx_menu.c
+    src/h2nx_picture.c
+    src/h2nx_split.c
     # Upstream's game files that are portable as they are.
     ${H2_DIR}/src/recomp_manual.c
     ${H2_DIR}/src/h2_switch_cases.c
@@ -175,6 +208,19 @@ else()
     # nx_prof.c: the desktop's sampling profiler (ITIMER_PROF).
     target_sources(h2nx PRIVATE src/nx_prof.c)
     target_link_libraries(h2nx PRIVATE xboxrecomp m dl)
+endif()
+# zlib, for h2nx_picture.c (the settings picture's texture): on the console the
+# portlibs header and the library NVK already links; on the PC the system's.
+if(NINTENDO_SWITCH)
+    find_path(CRT_ZLIB_INCLUDE zlib.h HINTS "$ENV{DEVKITPRO}/portlibs/switch/include")
+    if(NOT CRT_ZLIB_INCLUDE)
+        message(FATAL_ERROR "no zlib.h for the Switch (devkitPro portlibs switch-zlib)")
+    endif()
+    set_source_files_properties(src/h2nx_picture.c PROPERTIES INCLUDE_DIRECTORIES "${CRT_ZLIB_INCLUDE}")
+    target_link_libraries(h2nx PRIVATE z)
+else()
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(h2nx PRIVATE ZLIB::ZLIB)
 endif()
 # nx_snap.c notes each flipped frame on its way to the window.
 target_link_options(h2nx PRIVATE -Wl,--wrap=xbox_FramebufferWindowPresent)
@@ -245,7 +291,7 @@ endif()
 if(NINTENDO_SWITCH)
     # a plain variable, not a cache entry: a build folder from an earlier
     # version would otherwise keep showing that version
-    set(H2NX_VERSION "1.0.4")
+    set(H2NX_VERSION "1.1.0")
     nx_generate_nacp(h2nx.nacp
         NAME "h2nx"
         AUTHOR "h2nx contributors"

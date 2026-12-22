@@ -18,7 +18,8 @@ settings as numbers): no code, textures or sound of the game's.
 """
 import glob, os, struct, sys
 
-MAGIC, VERSION, WORDS = 0x4B503248, 1, 48      # vkr.c PCACHE_KEYS_MAGIC, _VERSION, PCACHE_REC_WORDS
+MAGIC, VERSION, WORDS = 0x4B503248, 1, 52      # vkr.c PCACHE_KEYS_MAGIC, _VERSION, PCACHE_REC_WORDS
+WORDS_V1 = 48                                   # before the input formats (vkr.c PCACHE_REC_WORDS_V1): padded with 0
 
 
 def main():
@@ -27,11 +28,12 @@ def main():
     have = set()
     for path in [p for src in srcs for p in sorted(glob.glob(os.path.join(src, "*.keys")))]:
         d = open(path, "rb").read()
-        if len(d) < 16 or struct.unpack_from("<3I", d) != (MAGIC, VERSION, WORDS):
+        if len(d) < 16 or struct.unpack_from("<3I", d) not in ((MAGIC, VERSION, WORDS), (MAGIC, VERSION, WORDS_V1)):
             print("%s: not a pipeline list of this format, left out" % path, file=sys.stderr)
             continue
-        for o in range(16, len(d) - WORDS * 4 + 1, WORDS * 4):
-            r = struct.unpack_from("<%dI" % WORDS, d, o)
+        n = struct.unpack_from("<3I", d)[2]
+        for o in range(16, len(d) - n * 4 + 1, n * 4):
+            r = struct.unpack_from("<%dI" % n, d, o) + (0,) * (WORDS - n)
             if r not in have and not (r[1 + 5] == 1 and r[1 + 8]):
                 have.add(r)
                 seen.append(r)
