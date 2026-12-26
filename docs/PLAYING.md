@@ -5,6 +5,8 @@
 1. **Hold R while opening any game** on your Switch, and keep holding until the Homebrew Menu opens. Don't open it from the Album: that doesn't give the game enough memory.
 2. Start **h2nx**.
 
+**Built with `--on-switch`, or on a Mac?** Put your disc image in `switch/h2nx`, beside `h2nx.nro`. The first start asks how to play it: straight from the image, or installed to the card (about 4.5 GB, once; the image can then be deleted). It also asks for the processor's speed: faster can smooth big fights, with more heat and less battery. To change that later, edit `cpu_mhz` in `switch/h2nx/h2nx start.txt` (0, 1224 or 1785).
+
 **The first start takes seconds**, because the game's graphics were prepared on your computer while it was made.
 
 If the setup or the build said it couldn't prepare them, you'll see a "Preparing graphics" screen the very first time instead, while your Switch gets them ready. This can take 15 to 25 minutes. Plug the Switch in, leave it running, and don't close the game. It happens once. After that, the game starts straight away and plays without shader stutter.
@@ -75,7 +77,7 @@ They're in `switch/h2nx/SaveData` on your SD card. Copy that folder somewhere sa
 
 ## If something goes wrong
 
-- **It closes right away.** Start it by holding R on a game, not from the Album. Then check that `switch/h2nx/game` on your SD card has the game's files in it.
+- **It says it can't start.** The screen says what is missing: opened from the Album (start it by holding R on a game), no game files, a disc image that wasn't copied whole, or a full SD card.
 - **It's slow or choppy docked.** Docked campaign runs at an experimental 60 fps. In h2nx Settings, set Docked frame rate to 30. If it's still slow, try Docked resolution 720.
 - **The "Preparing graphics" screen shows every time.** It should only show once. Please [report it](../../../issues/new/choose) with your `h2nx.log`.
 - **Anything else.** [Open an issue](../../../issues/new/choose) and attach `h2nx.log` from `switch/h2nx` on your SD card. If you've started the game again since the problem, attach `h2nx.prev.log` instead.

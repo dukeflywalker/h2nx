@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build h2nx for your Switch from your own Halo 2 disc. Linux, or Windows
 # with WSL2. docs/BUILDING.md says what to install first: Podman or Docker
-# is enough, the build then runs in devkitPro's own container.
+# is enough, the build then runs in devkitPro's own container. On a Mac,
+# start "h2nx for Mac.command" instead: it installs what is needed and runs this.
 #
 #   ./build.sh --disc "Halo 2.iso" --update Halo2-Recomp-v1.2.0-Windows-x64.zip
 #
@@ -15,6 +16,10 @@
 #                    no reverb or radio voices)
 #   --container      build in the container even if devkitPro is installed
 #   --no-container   never use the container
+#   --on-switch      make only h2nx.nro: the Switch plays from the disc image
+#                    you put on its card, or unpacks it there
+#   --with-disc      with --on-switch: the disc image too, packed smaller and in
+#                    parts that a FAT32 card takes
 #   --plan           only say which long steps a build would do now
 #
 # What you get is out/switch/h2nx: copy it to your SD card. It holds code
@@ -22,8 +27,9 @@
 # Run it again after a change: what is done already is not done twice.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$ROOT/scripts/compat.sh"
 H2="$ROOT/halo2-native-tu15"
-DISC="" UPDATE="" EFFECTS=1 JOBS="" CONTAINER=auto PLAN=0
+DISC="" UPDATE="" EFFECTS=1 JOBS="" NO_EFFECTS_NOTE="" CONTAINER=auto PLAN=0 ON_SWITCH=0 WITH_DISC=0
 ARGS=("$@")
 NVK_URL="https://github.com/DevCrashDay/OpenTrickyNX/releases/download/nvk-sdk/mesa-switch-nvk-sdk.zip"
 
@@ -76,7 +82,9 @@ while [ $# -gt 0 ]; do
     --container)  CONTAINER=yes; shift ;;
     --no-container) CONTAINER=no; shift ;;
     --plan)       PLAN=1; shift ;;
-    -h|--help)    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --on-switch)  ON_SWITCH=1; shift ;;
+    --with-disc)  WITH_DISC=1; shift ;;
+    -h|--help)    sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "I don't know the option $1 (try --help)" ;;
     esac
 done
@@ -109,6 +117,9 @@ have_dkp=0
 for d in "${DEVKITPRO:-}" /opt/devkitpro "$ROOT/build/devkitpro"; do
     if [ -n "$d" ] && [ -x "$d/portlibs/switch/bin/aarch64-none-elf-cmake" ]; then have_dkp=1; fi
 done
+# A Mac builds with its own tools unless asked: a container there is a whole
+# virtual machine, and a Mac that is one itself cannot start it.
+if [ "$CONTAINER" = auto ] && [ "$H2NX_OS" = Darwin ]; then CONTAINER=no; fi
 if [ -z "${H2NX_IN_CONTAINER:-}" ] && { [ "$CONTAINER" = yes ] || { [ "$CONTAINER" = auto ] && [ "$have_dkp" = 0 ]; }; }; then
     ENGINE=""
     for e in podman docker; do
@@ -116,7 +127,11 @@ if [ -z "${H2NX_IN_CONTAINER:-}" ] && { [ "$CONTAINER" = yes ] || { [ "$CONTAINE
     done
     if [ -n "$ENGINE" ]; then
         say "Getting the build tools ready (a container, with $ENGINE; the first time downloads about 1 GB)"
-        "$ENGINE" build -q -t h2nx-build -f "$ROOT/scripts/Containerfile" "$ROOT/scripts" >/dev/null ||
+        # On an Apple silicon Mac too the PC's kind of container: the graphics
+        # step's driver (scripts/get-nvk-pc.sh) is made for it.
+        platform=()
+        if [ "$H2NX_OS" = Darwin ]; then platform=(--platform linux/amd64); fi
+        "$ENGINE" build -q ${platform[@]+"${platform[@]}"} -t h2nx-build -f "$ROOT/scripts/Containerfile" "$ROOT/scripts" >/dev/null ||
             die "$ENGINE could not make the build container (is it running, and are you online?)"
         mounts=(-v "$ROOT:$ROOT")
         for f in "$DISC" "$UPDATE"; do
@@ -140,14 +155,22 @@ if [ -z "${H2NX_IN_CONTAINER:-}" ] && { [ "$CONTAINER" = yes ] || { [ "$CONTAINE
         if [ "$ENGINE" = podman ]; then user+=(--userns=keep-id); fi
         tty=()
         if [ -t 1 ]; then tty=(-t); fi
-        exec "$ENGINE" run --rm "${tty[@]}" "${user[@]}" --security-opt label=disable "${mounts[@]}" -w "$ROOT" \
-            -e H2NX_IN_CONTAINER=1 -e HOME=/tmp h2nx-build bash "$ROOT/build.sh" "${args[@]}"
+        exec "$ENGINE" run --rm ${platform[@]+"${platform[@]}"} ${tty[@]+"${tty[@]}"} "${user[@]}" --security-opt label=disable "${mounts[@]}" -w "$ROOT" \
+            -e H2NX_IN_CONTAINER=1 -e HOME=/tmp h2nx-build bash "$ROOT/build.sh" ${args[@]+"${args[@]}"}
     fi
     [ "$CONTAINER" = yes ] && die "--container needs Podman or Docker"
 fi
 
 # ---- what is needed -------------------------------------------------------
 say "Checking your tools"
+# What an earlier build made on another system (in a container on the same
+# Mac, say) is of no use to this one's compilers.
+if [ -f "$ROOT/build/built-on" ] && [ "$(cat "$ROOT/build/built-on")" != "$(uname -sm)" ]; then
+    echo "The last build was made on $(cat "$ROOT/build/built-on"): compiling again for $(uname -sm)"
+    rm -rf "$ROOT/.venv" "$ROOT/build/host" "$ROOT/build/host-vk" "$ROOT/build-switch"
+fi
+mkdir -p "$ROOT/build"
+uname -sm > "$ROOT/build/built-on"
 missing=""
 for t in python3 cmake ninja gcc xz; do command -v "$t" >/dev/null || missing="$missing $t"; done
 command -v glslc >/dev/null || command -v glslangValidator >/dev/null || missing="$missing glslc"
@@ -173,7 +196,7 @@ if [ -z "$JOBS" ]; then
     # on average, measured over the whole Switch build): a job for each GB
     # of free memory, less one GB for everything else. WSL gives Linux half
     # of the PC's memory, so this is what decides it on most PCs.
-    gb=$(awk '/MemAvailable/ { print int($2 / 1048576) - 1 }' /proc/meminfo)
+    gb=$(($(free_memory_gb) - 1))
     JOBS=$(nproc)
     if [ "$gb" -lt "$JOBS" ]; then JOBS=$gb; fi
     if [ "$JOBS" -lt 1 ]; then JOBS=1; fi
@@ -227,8 +250,14 @@ if [ "$EFFECTS" = 1 ] && [ ! -f "$H2/src/recomp/dsp/dsp_programs.c" ]; then
     step effects
     say "Getting the game's sound effects (it is built for this computer, then started without a window for a moment)"
     detail "Building the game for this PC, to read its sound effects"
-    bash "$ROOT/scripts/sound-effects.sh" "$JOBS" ||
-        die "that did not work. Try again, or build without them: --no-effects"
+    if ! bash "$ROOT/scripts/sound-effects.sh" "$JOBS" &&
+        { [ "$H2NX_OS" != Darwin ] || ! H2NX_EFFECTS_PAGEMAP=1 bash "$ROOT/scripts/sound-effects.sh" "$JOBS"; }; then
+        [ "$H2NX_OS" = Darwin ] || die "that did not work. Try again, or build without them: --no-effects"
+        # new on the Mac: not worth stopping for, and the next build tries again
+        NO_EFFECTS_NOTE="The sound effects (reverb, radio voices) couldn't be read on this Mac: the game
+plays without them. The reason is in build/host/ (build.log, run.*/log.txt)."
+        printf '\n%s\n' "$NO_EFFECTS_NOTE" >&2
+    fi
 fi
 
 # ---- the Switch -----------------------------------------------------------
@@ -242,7 +271,28 @@ say "Putting it together"
 OUT="$ROOT/out/switch/h2nx"
 mkdir -p "$OUT"
 cp "$ROOT/build-switch/h2nx.nro" "$OUT/"
-cp -a --reflink=auto --update "$H2/game" "$OUT/"
+if [ "$ON_SWITCH" = 1 ]; then
+    # h2nx.nro alone: it holds the 1.5 executables, and reads the rest from
+    # the disc image (nx/src/h2nx_disc.c)
+    rm -rf "$OUT/game"
+    if [ "$WITH_DISC" = 1 ] && [ -f "$DISC" ]; then
+        step image
+        echo "Making the disc image ready for the SD card (about 4.5 GB)"
+        python3 "$ROOT/scripts/make-sd-image.py" --if-changed "$DISC" "$OUT" ||
+            die "the disc image for the SD card couldn't be made (is this disk full?)"
+    else
+        rm -f "$OUT"/halo2.xiso.*
+    fi
+else
+    rm -f "$OUT"/halo2.xiso.*
+    if [ "$H2NX_OS" = Darwin ]; then
+        # -c: on the Mac's own disk a copy takes no room
+        rm -rf "$OUT/game"
+        cp -Rpc "$H2/game" "$OUT/" 2>/dev/null || { rm -rf "$OUT/game"; cp -Rp "$H2/game" "$OUT/"; }
+    else
+        cp -a --reflink=auto --update "$H2/game" "$OUT/"
+    fi
+fi
 
 # ---- the Switch's graphics, prepared here ---------------------------------
 # Not needed to play: without it the Switch prepares them on its first start.
@@ -256,12 +306,14 @@ else
     first="The graphics couldn't be prepared on this computer (see above), so the
 first start on the Switch takes 15 to 25 minutes, once. Leave it plugged in."
 fi
+[ -z "$NO_EFFECTS_NOTE" ] || printf '\n%s\n' "$NO_EFFECTS_NOTE"
 cat <<END
 
 Done. Copy this folder to your SD card, so that it ends up as /switch/h2nx:
 
     $OUT
 
+$([ "$ON_SWITCH" = 0 ] || [ "$WITH_DISC" = 1 ] || printf 'Put your disc image (.iso) beside h2nx.nro there.\n')
 Then hold R while starting any game to open the Homebrew Menu, and start h2nx.
 $first
 It holds code and files from your own copy of Halo 2: please don't share it.

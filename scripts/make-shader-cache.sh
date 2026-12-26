@@ -15,10 +15,15 @@
 # Exit: 0 written, 2 something it needs is missing, 3 the driver differs
 # from the Switch build's, 1 anything else.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/compat.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:?usage: make-shader-cache.sh OUT_FOLDER}"
 NVK_PC_GIVEN="${NVK_PC:-}"
+if [ "$H2NX_OS" != Linux ]; then    # the driver's PC copy is a Linux library
+    echo "make-shader-cache: only on Linux (or with build.sh --container)" >&2
+    exit 2
+fi
 NVK_PC="${NVK_PC:-$ROOT/build/nvk-pc}"
 SW="${H2NX_SWITCH_BUILD:-$ROOT/build-switch}"
 HB="${H2NX_HOST_BUILD:-$ROOT/build/host-vk}"

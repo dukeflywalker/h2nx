@@ -2,7 +2,13 @@
  * scripts/picture_bake.py into the game's texture and linked in whole for
  * h2nx_picture.c. The build bakes it into its own folder and passes that
  * folder to the assembler (-Wa,-I). */
+#if defined(__APPLE__)      /* Mach-O: its section, and C names begin with _ */
+#define h2nx_picture_start _h2nx_picture_start
+#define h2nx_picture_end _h2nx_picture_end
+    .section __TEXT,__const
+#else
     .section .rodata
+#endif
     .balign 16
     .global h2nx_picture_start
 h2nx_picture_start:

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>h2nx</title>
+<style>
+:root { --bg:#0c1722; --card:#152634; --on:#1f3c4a; --line:#28404f; --ink:#ecf1f4; --soft:#a3b5c1; --accent:#60d6be; --warn:#ff9a80; color-scheme:dark }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; min-height:100vh; font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif; color:var(--ink);
+  background:radial-gradient(70rem 34rem at 88% -8rem,#1d5563 0,transparent 72%) no-repeat,var(--bg) }
+main { max-width:680px; margin:0 auto; padding:56px 24px 72px }
+.name { color:var(--accent); font-weight:600; margin:0 0 6px }
+h1 { font-size:34px; line-height:1.2; font-weight:600; margin:0 0 8px; text-wrap:balance }
+p { margin:0 0 16px; color:var(--soft) }
+h1 + p { margin-bottom:28px }
+button { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 16px; cursor:pointer }
+button:hover { background:var(--on) }
+button:focus-visible,input:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+button:disabled { opacity:.45; cursor:default }
+.go { background:var(--accent); border-color:var(--accent); color:#08231f; font-weight:600; padding:12px 24px }
+.go:hover { background:#7fe2cf }
+.pick { display:flex; align-items:center; gap:16px; width:100%; text-align:left; padding:18px 20px; margin-bottom:20px }
+.pick span { flex:1; min-width:0 }
+.pick b,.pick small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+small { color:var(--soft); font-size:14px }
+.pick i { font-style:normal; color:var(--accent) }
+label.opt { display:flex; gap:12px; padding:10px 0; cursor:pointer }
+label.opt input { width:18px; height:18px; margin:3px 0 0; accent-color:var(--accent); flex:none }
+label.opt small { display:block }
+.row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:24px }
+ol { list-style:none; margin:0 0 8px; padding:0 }
+ol li { display:flex; gap:14px; padding:9px 0; color:var(--soft) }
+ol li.now { color:var(--ink); font-weight:600 }
+ol li::before { content:""; width:20px; height:20px; border-radius:50%; border:2px solid var(--line); margin-top:2px; flex:none }
+ol li.done::before { content:"✓"; background:var(--accent); border-color:var(--accent); color:#08231f; font:700 13px/16px sans-serif; text-align:center }
+ol li.now::before { border-color:var(--accent); border-right-color:transparent; animation:spin 1s linear infinite }
+@keyframes spin { to { transform:rotate(1turn) } }
+@media (prefers-reduced-motion:reduce) { ol li.now::before { animation:none; border-right-color:var(--accent) } }
+.bar { height:10px; border-radius:5px; background:var(--line); overflow:hidden; margin:12px 0 10px }
+.bar div { height:100%; width:0; background:var(--accent); border-radius:5px; transition:width .4s }
+.under { display:flex; justify-content:space-between; gap:16px; color:var(--soft); font-size:14px; min-height:21px; font-variant-numeric:tabular-nums }
+.under span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.box { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin:0 0 16px }
+.box h2 { font-size:17px; margin:0 0 4px; font-weight:600 }
+.box p:last-child { margin:0 }
+.file { display:flex; justify-content:space-between; gap:12px }
+.file small { font-variant-numeric:tabular-nums }
+input[type=text] { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px 14px; flex:1; min-width:190px }
+.bad { color:var(--warn) }
+#problem { margin:16px 0 0; color:var(--warn) }
+details { margin-top:28px; color:var(--soft); font-size:14px }
+summary { cursor:pointer; padding:4px 0 }
+pre { margin:8px 0 0; padding:14px; background:#081019; border-radius:10px; max-height:260px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+.steps { counter-reset:n; margin:0; padding:0; list-style:none }
+.steps li { display:block; padding:4px 0 4px 30px; position:relative; counter-increment:n; color:var(--soft) }
+.steps li::before { all:unset; content:counter(n); position:absolute; left:0; color:var(--accent); font-weight:600 }
+</style>
+<main>
+<p class="name">h2nx</p>
+
+<section id="idle" hidden>
+  <h1>Build your h2nx.nro</h1>
+  <p>One file for the Switch, made from your own Halo 2 disc.</p>
+  <button class="pick" data-do="pick"><span><b id="disc"></b><small id="discnote"></small></span><i id="pickword"></i></button>
+  <label class="opt"><input type="checkbox" id="image"><span>Prepare the image for the SD card too
+    <small>For a FAT32 card, which refuses files over 4 GB. Otherwise your .iso is enough.</small></span></label>
+  <label class="opt"><input type="checkbox" id="effects" checked><span>Full sound effects
+    <small>Reverb and radio voices. Takes a little longer.</small></span></label>
+  <div class="row"><button class="go" data-do="build" id="build">Build</button>
+    <small>Needs 20 GB free. The first time takes from 30 minutes to over an hour.</small></div>
+  <div class="box" style="margin-top:36px"><h2>Only split the ISO</h2>
+    <p>A FAT32 card refuses files over 4 GB. The image is split into parts that h2nx reads as one disc. Your .iso isn't changed.</p>
+    <button data-do="split" class="split">Split the ISO</button></div>
+</section>
+
+<section id="work" hidden>
+  <h1 id="worktitle"></h1>
+  <p id="worktext"></p>
+  <ol id="steps"></ol>
+  <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+  <div class="under"><span id="detail"></span><span id="time"></span></div>
+  <div class="row"><button data-do="stop" id="stop">Stop</button><small id="stopnote">Nothing is lost: it carries on from where it was.</small></div>
+</section>
+
+<section id="done" hidden>
+  <h1 id="donetitle"></h1>
+  <p id="donetext"></p>
+  <div class="box" id="notes" hidden></div>
+  <div class="box"><div id="files"></div>
+    <div class="row" style="margin-top:14px"><button data-do="show">Show in Finder</button></div></div>
+  <div class="box" id="splitbox"><h2>Is your SD card FAT32?</h2>
+    <p>It refuses files over 4 GB, so the whole ISO won't fit. Split it: h2nx reads the parts as one disc. Your .iso isn't changed.</p>
+    <div class="row" style="margin:0"><button data-do="split" class="split">Split the ISO</button><button data-do="pick" id="pick2">Choose the ISO…</button><small id="splitname"></small></div></div>
+  <div class="box" id="leftbox" hidden><h2 class="bad">An old ISO is still on the card</h2>
+    <p id="lefttext"></p></div>
+  <div class="box"><h2>Copy to the Switch</h2>
+    <p id="cardtext"></p>
+    <div class="row" id="cards" style="margin:0 0 12px"></div>
+    <div class="row" style="margin:0"><input type="text" id="address" placeholder="192.168.0.12:5000" aria-label="The Switch's FTP address" spellcheck="false">
+      <button id="wifi">Copy over Wi-Fi</button></div>
+    <p style="margin:10px 0 0"><small>It's the address on the FTP screen of Sphaira or ftpd, on the Switch.</small></p></div>
+  <div class="box"><h2>Next</h2><ol class="steps">
+    <li id="putall"><b>switch/h2nx</b> needs <b>all</b> the files in the list above, together.</li>
+    <li id="putiso">Put your .iso in the same folder, <b>switch/h2nx</b>.</li>
+    <li>Hold <b>R</b> while you start a game to open the Homebrew Menu, then open h2nx.</li>
+    <li>The first time, keep the Switch plugged in: it prepares the graphics.</li></ol></div>
+  <div class="row"><button data-do="again">Build again</button><button data-do="quit">Quit</button></div>
+</section>
+
+<section id="failed" hidden>
+  <h1 class="bad" id="failtitle"></h1>
+  <p id="error"></p>
+  <div class="row"><button class="go" id="again">Carry on</button><button data-do="back">Back</button><button data-do="log">Open the full log</button></div>
+</section>
+
+<section id="gone" hidden><h1>h2nx is closed</h1><p>You can close this tab. To come back, start "h2nx for Mac.command" again.</p></section>
+
+<p id="problem" role="alert" hidden></p>
+<details id="logs" hidden><summary>Log</summary><pre id="log"></pre></details>
+</main>
+<script>
+const key = "@KEY@", $ = id => document.getElementById(id);
+let last = null, lastDo = null, missed = 0;
+const size = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb + " MB";
+const clock = s => s < 3600 ? Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s"
+                            : Math.floor(s / 3600) + " h " + String(Math.floor(s / 60) % 60).padStart(2, "0");
+function text(id, t) { if ($(id).textContent !== t) $(id).textContent = t; }
+function show(s) {
+  last = s; missed = 0;
+  const running = ["build", "split", "copy", "stopping"].includes(s.phase), copying = s.phase === "copy" || s.step === "copy";
+  const cutting = s.phase === "split" || (!s.steps.length && s.step === "image");
+  const page = running ? "work" : s.phase === "failed" || s.phase === "stopped" ? "failed"
+             : s.phase === "idle" ? "idle" : "done";
+  for (const id of ["idle", "work", "done", "failed", "gone"]) $(id).hidden = id !== page;
+  text("disc", s.disc ? s.disc.name : "Your Halo 2 image");
+  text("discnote", s.disc ? s.disc.gb + " GB" : "A .iso or .xiso file, the Xbox USA/Europe version");
+  text("pickword", s.disc ? "Change" : "Choose…");
+  $("build").disabled = !s.disc;
+  document.querySelectorAll(".split").forEach(b => b.disabled = !s.disc);
+  $("splitbox").hidden = s.parts > 0;
+  $("pick2").hidden = !!s.disc; text("splitname", s.disc ? s.disc.name : "");
+  $("leftbox").hidden = !s.leftovers.length;
+  text("lefttext", "Delete " + s.leftovers.map(n => "\"" + n + "\"").join(", ") + " from the card's switch/h2nx folder, then empty the Trash: h2nx could read it instead of the parts.");
+  $("putall").hidden = !s.parts;
+  text("worktitle", s.phase === "stopping" ? "Stopping…" : copying ? "Copying to the Switch" : cutting ? "Splitting the ISO" : "Building");
+  text("worktext", copying ? "Leave the card in, or the FTP screen open." : cutting ? "Your original file isn't changed." : "You can do something else. Keep the Terminal window open.");
+  $("stop").disabled = s.phase === "stopping";
+  $("steps").replaceChildren(...s.steps.map(x => { const li = document.createElement("li"); li.className = x.state; li.textContent = x.label; return li; }));
+  $("bar").hidden = s.percent === null;
+  $("bar").firstElementChild.style.width = (s.percent || 0) + "%";
+  $("bar").setAttribute("aria-valuenow", s.percent || 0);
+  text("detail", s.detail || ""); text("time", clock(s.seconds));
+  document.title = running && s.percent !== null ? s.percent + "% – h2nx" : page === "done" ? "Ready – h2nx" : "h2nx";
+  text("donetitle", s.phase === "copied" ? "It's on the Switch" : s.phase === "cut" ? "Your ISO is split" : "Your h2nx.nro is ready");
+  text("donetext", s.phase === "copied" ? "If you used a card, eject it before you take it out."
+       : s.phase === "cut" ? "Now copy " + (s.nro ? "h2nx.nro and " : "") + (s.parts > 1 ? "the " + s.parts + " parts" : "the image") + " to the card."
+                                        : "It holds code from your copy of the game: keep it to yourself.");
+  $("notes").hidden = !s.notes.length; text("notes", s.notes.join(" "));
+  $("files").replaceChildren(...s.out.map(f => { const d = document.createElement("div"); d.className = "file";
+    const b = document.createElement("b"), m = document.createElement("small"); b.textContent = f.name; m.textContent = size(f.mb); d.append(b, m); return d; }));
+  $("putiso").hidden = s.parts > 0;
+  text("cardtext", s.cards.length ? "A Switch's SD card is plugged in." : "Plug in the SD card and it shows up here. Or copy over Wi-Fi.");
+  if ($("cards").dataset.is !== s.cards.join("|")) {
+    $("cards").dataset.is = s.cards.join("|");
+    $("cards").replaceChildren(...s.cards.map(c => { const b = document.createElement("button"); b.className = "go";
+      b.textContent = "Copy to \"" + c.split("/").pop() + "\""; b.onclick = () => act("copy", { to: c }); return b; }));
+  }
+  $("cards").hidden = !s.cards.length;
+  text("failtitle", s.phase === "stopped" ? "Stopped" : copying ? "The copy stopped" : cutting ? "The split stopped" : "The build stopped");
+  $("failtitle").classList.toggle("bad", s.phase !== "stopped");
+  text("error", s.phase === "stopped" ? "Nothing is lost: it carries on from where it was." : s.error);
+  $("logs").hidden = !s.log.length || page === "idle";
+  const log = $("log"), bottom = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
+  text("log", s.log.join("\n"));
+  if (bottom) log.scrollTop = log.scrollHeight;
+}
+async function call(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Key": key }, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function gone() { for (const id of ["idle", "work", "done", "failed", "problem", "logs"]) $(id).hidden = true; $("gone").hidden = false; }
+async function act(what, form = {}) {
+  if (what === "build") form = { image: $("image").checked, effects: $("effects").checked };
+  if (["build", "split", "copy"].includes(what)) lastDo = [what, form];
+  if (what === "back") form = { done: !!lastDo && lastDo[0] !== "build" };
+  if (what === "again") what = "back";            // "Build again": the first page
+  $("problem").hidden = true;
+  try {
+    const s = await call("/" + what, form);
+    if (what === "quit") { clearInterval(timer); gone(); return; }
+    show(s);
+    if (s.problem) { text("problem", s.problem); $("problem").hidden = false; }
+  } catch (e) { gone(); }
+}
+document.querySelectorAll("[data-do]").forEach(b => b.onclick = () => act(b.dataset.do));
+$("again").onclick = () => lastDo ? act(...lastDo) : act("build");
+$("wifi").onclick = () => act("copy", { to: $("address").value });
+$("address").onkeydown = e => { if (e.key === "Enter") $("wifi").click(); };
+const poll = () => call("/state").then(show).catch(() => { if (++missed > 3) gone(); });
+const timer = setInterval(poll, 1000);
+poll();
+</script>
+</html>

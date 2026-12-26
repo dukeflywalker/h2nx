@@ -21,6 +21,10 @@
  */
 #include <stddef.h>
 #include "h2nx_settings.h"
+#if defined(__SWITCH__)
+void h2nx_boot_boost(int on);       /* h2nx_cpu_nx.c */
+void h2nx_cpu_at_close(void);
+#endif
 #include "h2nx_clock.h"
 #include "kernel/guest_ptr.h"   /* XBOX_HOST */
 #include <stdint.h>
@@ -2246,8 +2250,10 @@ static void first_start_screen(uint32_t color_va)
     if (!vkr_presenting(s_vk))
         return;
     state = 0;                              /* once a run */
-    if (!vkr_warm_progress(s_vk, &done, &total))
+    if (!vkr_warm_progress(s_vk, &done, &total)) {
+        h2nx_boot_boost(0);                 /* loaded: the game's own clocks */
         return;
+    }
     {
         float shown = 0.0f;
         uint32_t held = 0;
@@ -2258,13 +2264,15 @@ static void first_start_screen(uint32_t color_va)
             shown += (want - shown) * 0.08f;        /* the bar glides */
             if (!going && shown > 0.995f && ++held > 20)
                 break;
-            if (frame > 60u * 600u)                 /* ten minutes: something is wrong, on with the game */
+            if (frame > 60u * 2400u)                /* 40 minutes: something is wrong, on with the game (not
+                                                     * ten: without a cache from the computer it takes up to 25) */
                 break;
             fs_draw(shown, frame++);
             if (!flip_async(color_va))
                 break;
         }
         fprintf(stderr, "[VKR] first start: %u frames of the screen\n", frame);
+        h2nx_boot_boost(0);                 /* the list is compiled at the boost's 1785 MHz, not 1020 */
     }
 #else
     state = 0;
@@ -2747,6 +2755,7 @@ static void gpu_follow(int want, int docked, const char *why)
 void h2nx_clock_at_close(void)
 {
     gpu_follow(0, appletGetOperationMode() == AppletOperationMode_Console, "closing");
+    h2nx_cpu_at_close();
 }
 
 static void display_follow(void)
@@ -2909,6 +2918,8 @@ static void be_flip(void)
     s_frame_batches = 0;
     h2nx_wide_flip();
 #if defined(__SWITCH__)
+    if (s_flips == 600)             /* whatever happened to the first pictures, no boost in play */
+        h2nx_boot_boost(0);
     display_follow();
 #endif
     if (getenv("H2VK_TRACE"))

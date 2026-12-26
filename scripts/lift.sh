@@ -12,6 +12,7 @@
 # and a Python with capstone (.venv, or PY=...). The generated C comes from the
 # game's executable: it is ignored by Git and must never be committed.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/compat.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 H2="$ROOT/halo2-native-tu15"
@@ -36,7 +37,7 @@ lift_one() {
     local seeds=()
     [ -f "$A/seed-functions.json" ] && seeds=(--seed-functions "$A/seed-functions.json")
     echo "[$name] parse";    "$PY" -m tools.xbe_parser "$A/$name" --json "$A/${base}_analysis.json" > "$A/parse.log" 2>&1
-    echo "[$name] disasm";   "$PY" -m tools.disasm "$A/$name" --analysis-json "$A/${base}_analysis.json" "${seeds[@]}" -o "$A/disasm" -v --force > "$A/disasm.log" 2>&1
+    echo "[$name] disasm";   "$PY" -m tools.disasm "$A/$name" --analysis-json "$A/${base}_analysis.json" ${seeds[@]+"${seeds[@]}"} -o "$A/disasm" -v --force > "$A/disasm.log" 2>&1
     echo "[$name] identify"; "$PY" -m tools.func_id "$A/$name" --functions "$A/disasm/functions.json" \
         --strings "$A/disasm/strings.json" --xrefs "$A/disasm/xrefs.json" -o "$A/identified" -v > "$A/identify.log" 2>&1
     echo "[$name] abi";      "$PY" -m tools.abi_analysis "$A/$name" --disasm-dir "$A/disasm" \

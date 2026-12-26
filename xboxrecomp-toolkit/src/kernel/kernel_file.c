@@ -19,6 +19,7 @@
 #include "guest_ptr.h"   /* XBOX_HOST */
 #include "recomp_perf.h"
 #include <string.h>
+#include <limits.h>     /* PATH_MAX: macOS has it nowhere else */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -1690,12 +1691,14 @@ NTSTATUS __stdcall xbox_NtCreateFile(
  * streams level data into its contiguous memory on one thread while the game
  * thread writes beside it -- two crashes 46 MB into that block (2026-12-06).
  * Chunks go through memory no guest code touches. */
-#define XFILE_BOUNCE (256u * 1024u)
+/* 1 MB on a page of its own: the card reads a long run in one request, and
+ * the service maps whole pages rather than copy them. */
+#define XFILE_BOUNCE (1024u * 1024u)
 static __thread uint8_t *t_xfile_bounce;
 static uint8_t *xfile_bounce(void)
 {
     if (!t_xfile_bounce)
-        t_xfile_bounce = (uint8_t *)malloc(XFILE_BOUNCE);
+        t_xfile_bounce = (uint8_t *)aligned_alloc(4096, XFILE_BOUNCE);
     return t_xfile_bounce;
 }
 static ssize_t xfile_read(int fd, void *buf, size_t len)

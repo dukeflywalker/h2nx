@@ -103,6 +103,8 @@ Add these to the end of the build command.
 | Option | What it does |
 | --- | --- |
 | `--jobs N` | How many files to build at once. Lower it if your computer runs out of memory |
+| `--on-switch` | Make only `h2nx.nro`. Put your disc image beside it on the SD card: the Switch plays from it, or unpacks it if you prefer |
+| `--with-disc` | With `--on-switch`: the disc image too, packed smaller and in parts that a FAT32 card takes |
 | `--no-effects` | Skip the sound effects. Faster, but no reverb or radio voices |
 | `--container`, `--no-container` | Always, or never, build in the Podman box. By default it's used unless devkitPro is installed |
 | `--devkitpro DIR` | Where devkitPro is, if you installed it yourself somewhere other than `/opt/devkitpro` |

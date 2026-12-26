@@ -37,6 +37,14 @@ CONSOLE_GROWN = ("vk_pipeline.cache", "vk_pipeline.cache.id")
 STALE_AFTER = {"vk_pipeline.cache": re.compile(r"^vk_pipeline\.cache\.d\d\d$")}
 
 
+# The disc image the console unpacks on its first start (scripts/make-sd-image.py)
+# and may then delete: not sent again to a card that has the game unpacked.
+DISC_IMAGE = re.compile(r"^halo2\.xiso\.\d\d$")
+UNPACKED = "game/.unpacked"
+# Notes for this computer, and what macOS leaves in folders.
+NOT_FOR_THE_CARD = re.compile(r"(^|/)(halo2\.xiso\.from|\.DS_Store|\._[^/]*)$")
+
+
 class CopyError(Exception):
     pass
 
@@ -213,6 +221,8 @@ def source_files(src):
         for name in files:
             p = os.path.join(d, name)
             rel = os.path.relpath(p, src).replace(os.sep, "/")
+            if NOT_FOR_THE_CARD.search(rel):
+                continue
             out[rel] = (os.path.getsize(p), sha1(p))
     return out
 
@@ -242,7 +252,10 @@ def plan(src_files, done, target):
     The game's files come first and h2nx.nro last, so a new .nro only appears
     once everything it needs is there."""
     todo = []
+    unpacked = any(DISC_IMAGE.match(r) for r in src_files) and target.exists_size(DEST + "/" + UNPACKED) is not None
     for rel, (size, h) in src_files.items():
+        if unpacked and DISC_IMAGE.match(rel):
+            continue
         on_card = target.exists_size(DEST + "/" + rel)
         if rel in CONSOLE_GROWN:
             changed = on_card is None

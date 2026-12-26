@@ -34,7 +34,7 @@
 
 - **A Switch with custom firmware** that can open the Homebrew Menu.
 - **Your own Halo 2 disc**, the USA/Europe version, copied to your computer as a disc image (a `.iso` file).
-- **A computer** with Linux, or Windows 10 or 11.
+- **A computer** with Linux, macOS 13 or newer, or Windows 10 or 11.
 - **About 20 GB free** on the computer and **5 GB free** on your Switch's SD card.
 
 ## How to get it
@@ -47,6 +47,10 @@
 4. Start **h2nx** from the Homebrew Menu.
 
 There's nothing to type and nothing else to install. [Step by step, with fixes for common problems](docs/WINDOWS.md).
+
+### On a Mac
+
+Start **h2nx for Mac.command**: a page in your browser installs the tools and builds a single file, `h2nx.nro`, without Docker. Put it on the SD card with your disc image: the game is read straight from the image. [Step by step](docs/MACOS.md).
 
 ### On Linux, or if you'd rather type commands
 

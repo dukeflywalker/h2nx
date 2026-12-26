@@ -18,7 +18,8 @@ state only). No spirv-opt, or none of these: an empty table.
 """
 import concurrent.futures, glob, hashlib, os, struct, subprocess, sys, tempfile
 
-MAGIC, VERSION, WORDS = 0x4B503248, 1, 48      # vkr.c PCACHE_KEYS_MAGIC, _VERSION, PCACHE_REC_WORDS
+MAGIC, VERSION, WORDS = 0x4B503248, 1, 52      # vkr.c PCACHE_KEYS_MAGIC, _VERSION, PCACHE_REC_WORDS
+WORDS_V1 = 48                                  # before the input formats, which are not the pixel shader's
 SPEC_WORDS = 39                                # vkr.c VKR_SPEC_WORDS
 
 
@@ -26,10 +27,14 @@ def records(dirs):
     have = set()
     for path in [p for d in dirs for p in sorted(glob.glob(os.path.join(d, "*.keys")))]:
         d = open(path, "rb").read()
-        if len(d) < 16 or struct.unpack_from("<3I", d) != (MAGIC, VERSION, WORDS):
+        if len(d) < 16 or struct.unpack_from("<3I", d) not in ((MAGIC, VERSION, WORDS), (MAGIC, VERSION, WORDS_V1)):
+            # not in silence: 1.1.0 changed WORDS elsewhere only, every list was left out here, and first
+            # starts went back to 15 to 25 minutes
+            print("gen_spec_frag.py: %s is not a pipeline list of this format, left out" % path, file=sys.stderr)
             continue
-        for o in range(16, len(d) - WORDS * 4 + 1, WORDS * 4):
-            r = struct.unpack_from("<%dI" % WORDS, d, o)
+        n = struct.unpack_from("<3I", d)[2]
+        for o in range(16, len(d) - n * 4 + 1, n * 4):
+            r = struct.unpack_from("<%dI" % n, d, o) + (0,) * (WORDS - n)
             if r not in have and not (r[1 + 5] == 1 and r[1 + 8]):   # as gen_pipe_list.py
                 have.add(r)
                 yield r

@@ -13,6 +13,7 @@
 #   SWITCH_JOBS=8   compile fewer files at once (a generated file takes up to
 #                   about 0.75 GB of memory)
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/compat.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build-switch"
 

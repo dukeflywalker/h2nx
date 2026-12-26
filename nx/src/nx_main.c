@@ -31,7 +31,11 @@
 #include <sys/stat.h>
 #include <time.h>
 #if !defined(__SWITCH__)
+#if defined(__APPLE__)
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #endif
 #include <unistd.h>
 
@@ -169,8 +173,13 @@ static uint64_t h2_vblank_count(void)
 }
 
 extern int g_rpz_on;                      /* h2nx: timing zones (kernel/recomp_perf.h) */
-extern unsigned long long rpz_now_h(void) __asm__("rpz_now");
-extern void rpz_add_h(int zone, unsigned long long t) __asm__("rpz_add");
+#if defined(__APPLE__)
+#define C_NAME(s) "_" s                   /* Mach-O: a C name begins with _ */
+#else
+#define C_NAME(s) s
+#endif
+extern unsigned long long rpz_now_h(void) __asm__(C_NAME("rpz_now"));
+extern void rpz_add_h(int zone, unsigned long long t) __asm__(C_NAME("rpz_add"));
 
 volatile uint32_t g_h2nx_game_frames;  /* H2NX_LAT (nx_vk_backend.c): the game thread's frames */
 void h2_vblank_wait(uint32_t target_lo, uint32_t target_hi)
@@ -222,11 +231,19 @@ static void install_fault_handler(void) {}
  * print the guest registers and die with the default action. */
 static void h2nx_fault(int sig, siginfo_t *si, void *ucv)
 {
+#if defined(__APPLE__)
+    extern char __executable_start __asm__("__mh_execute_header");
+#else
     extern char __executable_start;
+#endif
     uintptr_t rip = 0;
     if (xbox_PosixMmioFault(ucv, (uintptr_t)si->si_addr))
         return;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+    rip = (uintptr_t)((ucontext_t *)ucv)->uc_mcontext->__ss.__pc;
+#elif defined(__APPLE__)
+    rip = (uintptr_t)((ucontext_t *)ucv)->uc_mcontext->__ss.__rip;
+#elif defined(__x86_64__)
     rip = (uintptr_t)((ucontext_t *)ucv)->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__) && defined(__linux__)
     rip = (uintptr_t)((ucontext_t *)ucv)->uc_mcontext.pc;
@@ -433,7 +450,7 @@ static int guest_boot(void)
     xbox_WatchdogStart();
     h2nx_snap_start();
     h2nx_stall_watch_start();
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) && !defined(__APPLE__)     /* nx_prof.c is Linux's */
     h2nx_prof_start();
 #endif
 

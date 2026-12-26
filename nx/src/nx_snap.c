@@ -25,9 +25,10 @@
 
 extern ptrdiff_t g_xbox_mem_offset;
 
-void __real_xbox_FramebufferWindowPresent(uint32_t fb_va, uint32_t pitch);
-
 static volatile uint32_t s_fb_va, s_fb_pitch, s_flips;
+
+#if !defined(__APPLE__)     /* Apple's linker has no --wrap: no snapshots there */
+void __real_xbox_FramebufferWindowPresent(uint32_t fb_va, uint32_t pitch);
 
 void __wrap_xbox_FramebufferWindowPresent(uint32_t fb_va, uint32_t pitch)
 {
@@ -36,6 +37,7 @@ void __wrap_xbox_FramebufferWindowPresent(uint32_t fb_va, uint32_t pitch)
     s_flips++;
     __real_xbox_FramebufferWindowPresent(fb_va, pitch);
 }
+#endif
 
 uint32_t h2nx_flip_count(void)
 {

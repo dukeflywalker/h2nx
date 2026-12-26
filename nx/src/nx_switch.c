@@ -21,10 +21,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "nx.h"
 #include "h2nx_settings.h"
+#include "h2nx_start.h"
+#include "h2nx_start_nx.h"
 
 static char s_dir[512] = "sdmc:/switch/h2nx";
 static int s_nxlink = -1;
@@ -138,7 +141,6 @@ static void *log_flusher(void *unused)
 static void log_open(void)
 {
     char path[640], prev[640];
-    pthread_t th;
 
     if (__nxlink_host.s_addr) {
         /* started over the network: output goes back to nxlink on the PC */
@@ -164,7 +166,15 @@ static void log_open(void)
     devoptab_list[STD_ERR] = &s_log_dev;
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    if (pthread_create(&th, NULL, log_flusher, NULL) == 0)
+}
+
+/* The thread that writes the log out every second. Not in log_open: after
+ * the installation's screen, which can end the program by returning to the
+ * Homebrew Menu, and no thread of ours may outlive that. */
+static void log_start_flusher(void)
+{
+    pthread_t th;
+    if (s_nxlink == 0 && s_log_fd >= 0 && pthread_create(&th, NULL, log_flusher, NULL) == 0)
         pthread_detach(th);
 }
 
@@ -240,11 +250,15 @@ void h2nx_switch_language(void)
 
 void h2nx_switch_init(int argc, char **argv)
 {
+    char nro_dir[512];
     /* argv[0] is the .nro's path (sdmc:/switch/h2nx/h2nx.nro) */
     if (argc > 0 && argv[0] && strchr(argv[0], '/')) {
         snprintf(s_dir, sizeof s_dir, "%s", argv[0]);
         *strrchr(s_dir, '/') = 0;
     }
+    snprintf(nro_dir, sizeof nro_dir, "%s", s_dir);
+    start_data_dir(nro_dir, s_dir, sizeof s_dir);
+    mkdir(s_dir, 0755);         /* new when the .nro is in /switch itself */
     chdir(s_dir);
     /* the renderer keeps its pipeline cache here (nx/vk/vkr.c pcache_load) */
     setenv("RECOMP_SYSTEM_DIR", s_dir, 0);
@@ -252,6 +266,13 @@ void h2nx_switch_init(int argc, char **argv)
     fprintf(stderr, "=== h2nx on the Switch: %s (%s) ===\n", s_dir,
             s_nxlink ? "log to nxlink" : "log to h2nx.log");
     env_file();
+    /* the disc image or the installed game, and the start menu when there is
+     * something to ask or to say (h2nx_start_nx.c) */
+    if (!h2nx_start_menu(s_dir, nro_dir)) {
+        log_commit();
+        exit(0);
+    }
+    log_start_flusher();
     /* the in-game h2nx Settings page's file, under what h2nx env.txt set */
     h2nx_settings_start(s_dir);
     /* no dimming or auto-sleep while the game runs (no touch or button

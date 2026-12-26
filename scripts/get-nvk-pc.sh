@@ -10,6 +10,7 @@
 # Exit: 0 ready, 2 no package published for this version yet, 3 the download
 # was damaged, 4 couldn't download it, 1 anything else.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/compat.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="${1:-$ROOT/build/nvk-pc}"

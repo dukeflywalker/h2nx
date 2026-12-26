@@ -10,14 +10,22 @@
 #
 #   scripts/sound-effects.sh [jobs]
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/compat.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 H2="$ROOT/halo2-native-tu15"
 B="$ROOT/build/host"
 JOBS="${1:-$(nproc)}"
 mkdir -p "$B"
 
+# H2NX_EFFECTS_PAGEMAP=1: the game's memory as on the Switch (nx/CMakeLists.txt
+# H2NX_PAGEMAP), the second try on a Mac
+more=(-DH2NX_PAGEMAP="$([ "${H2NX_EFFECTS_PAGEMAP:-}" = 1 ] && echo ON || echo OFF)")
+if [ "$H2NX_OS" = Darwin ] && command -v brew >/dev/null; then
+    # Homebrew keeps these two out of CMake's usual places
+    more+=(-DCMAKE_PREFIX_PATH="$(brew --prefix)" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)")
+fi
 cmake -S "$ROOT/nx" -B "$B/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG" \
-    -DH2NX_VULKAN=OFF -DXBOX_DSP_XLAT= > "$B/cmake.log" 2>&1 || { tail -15 "$B/cmake.log"; exit 1; }
+    -DH2NX_VULKAN=OFF -DXBOX_DSP_XLAT= "${more[@]}" > "$B/cmake.log" 2>&1 || { tail -15 "$B/cmake.log"; exit 1; }
 cmake --build "$B/build" -j "$JOBS" > "$B/build.log" 2>&1 ||
     { grep -m5 "error" "$B/build.log" || tail -15 "$B/build.log"; exit 1; }
 

@@ -130,6 +130,9 @@ if(NINTENDO_SWITCH)
     # pushbuffer executor directly: no D3D8 layer (and no GL) on the console.
     set(XBOXRECOMP_BUILD_D3D8 OFF CACHE BOOL "" FORCE)
 endif()
+if(APPLE)
+    set(XBOXRECOMP_BUILD_D3D8 OFF CACHE BOOL "" FORCE)
+endif()
 # The game's own DSP programs (effects, mix) as C: scripts/lift-dsp.sh. Without
 # the file they are interpreted.
 set(XBOX_DSP_XLAT "${H2_DIR}/src/recomp/dsp/dsp_programs.c" CACHE FILEPATH "the game's DSP programs as C")
@@ -200,10 +203,36 @@ set_source_files_properties(${H2_DIR}/src/h2_interp.c PROPERTIES
 if(NINTENDO_SWITCH)
     # libnx and its newlib: no libdl. nx_switch.c: the console's host layer.
     target_sources(h2nx PRIVATE src/nx_switch.c)
+    # the start menu, and the disc image: read as a drive, or unpacked
+    target_sources(h2nx PRIVATE src/h2nx_xiso.c src/h2nx_disc.c src/h2nx_disc_nx.c src/h2nx_install.c
+        src/h2nx_start.c src/h2nx_start_nx.c src/h2nx_ui.c src/h2nx_cpu_nx.c src/h2nx_xbe.c)
+    # the player's 1.5 executables, so that the card needs only the .nro and
+    # the disc image (scripts/xbe_bake.py)
+    set(H2NX_GAME_FILES "${H2_DIR}/game" CACHE PATH "the folder with the 1.5 default.xbe and downloader.xbe")
+    set(H2NX_XBE_DIR "${CMAKE_BINARY_DIR}/xbe")
+    file(MAKE_DIRECTORY "${H2NX_XBE_DIR}")
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_custom_command(
+        OUTPUT "${H2NX_XBE_DIR}/xbe.pack"
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/xbe_bake.py"
+                "${H2NX_GAME_FILES}" "${H2NX_XBE_DIR}/xbe.pack"
+        DEPENDS "${H2NX_GAME_FILES}/default.xbe" "${H2NX_GAME_FILES}/downloader.xbe"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/xbe_bake.py"
+        COMMENT "Packing the 1.5 executables"
+        VERBATIM)
+    set_source_files_properties(src/xbe_pack.S PROPERTIES OBJECT_DEPENDS "${H2NX_XBE_DIR}/xbe.pack"
+                                COMPILE_OPTIONS "-Wa,-I${H2NX_XBE_DIR}")
+    target_sources(h2nx PRIVATE src/xbe_pack.S "${H2NX_XBE_DIR}/xbe.pack")
     # xboxrecomp.h names the D3D8 layer's header (declarations only; the
     # layer itself is not built here)
     target_include_directories(h2nx PRIVATE ${XBOXRECOMP_DIR}/src/d3d)
     target_link_libraries(h2nx PRIVATE xboxrecomp nx m)
+elseif(APPLE)
+    # macOS: scripts/sound-effects.sh builds this, without a window, to read
+    # the game's sound programs. No nx_prof.c (Linux's profiler) and no D3D8
+    # layer (nor its libepoxy): only that layer's header, as on the Switch.
+    target_include_directories(h2nx PRIVATE ${XBOXRECOMP_DIR}/src/d3d)
+    target_link_libraries(h2nx PRIVATE xboxrecomp m)
 else()
     # nx_prof.c: the desktop's sampling profiler (ITIMER_PROF).
     target_sources(h2nx PRIVATE src/nx_prof.c)
@@ -216,14 +245,17 @@ if(NINTENDO_SWITCH)
     if(NOT CRT_ZLIB_INCLUDE)
         message(FATAL_ERROR "no zlib.h for the Switch (devkitPro portlibs switch-zlib)")
     endif()
-    set_source_files_properties(src/h2nx_picture.c PROPERTIES INCLUDE_DIRECTORIES "${CRT_ZLIB_INCLUDE}")
+    set_source_files_properties(src/h2nx_picture.c src/h2nx_xbe.c PROPERTIES INCLUDE_DIRECTORIES "${CRT_ZLIB_INCLUDE}")
     target_link_libraries(h2nx PRIVATE z)
 else()
     find_package(ZLIB REQUIRED)
     target_link_libraries(h2nx PRIVATE ZLIB::ZLIB)
 endif()
 # nx_snap.c notes each flipped frame on its way to the window.
-target_link_options(h2nx PRIVATE -Wl,--wrap=xbox_FramebufferWindowPresent)
+# Apple's linker has no --wrap: the Mac build does without (nx_snap.c).
+if(NOT APPLE)
+    target_link_options(h2nx PRIVATE -Wl,--wrap=xbox_FramebufferWindowPresent)
+endif()
 
 # The Vulkan renderer (nx/vk, from SSX3NX) behind the toolkit's back-end
 # interface (src/nx_vk_backend.c). Off: the toolkit's software rasteriser.
